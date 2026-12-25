@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { Water } from 'three/addons/objects/Water.js';
 import { LANDMARKS, latLonToWorld, worldToLatLon } from './config.js';
+import { createColliderResolver, squareCollider } from './collision.js';
 
 const CULL_RADIUS = 1480;
 const CULL_RADIUS_SQ = CULL_RADIUS * CULL_RADIUS;
@@ -682,79 +683,6 @@ function buildInstancedGroup(parent, propData, placements, { name, castShadow = 
     meshes.push(im);
   }
   return meshes;
-}
-
-// ---------------------------------------------------------------------------
-// 2D Spatial Hash Building Collider
-// ---------------------------------------------------------------------------
-function createColliderResolver(colliderData) {
-  const cellSize = Number(colliderData?.cellSize) || 200;
-  const cells = colliderData?.cells || {};
-
-  return function resolveCircle(x, z, r = 1.0) {
-    if (!Number.isFinite(x) || !Number.isFinite(z)) {
-      return { x: 0, z: 0, hit: false };
-    }
-    const rad = Number.isFinite(r) ? r : 1.0;
-    let px = x;
-    let pz = z;
-    let hit = false;
-
-    // Buildings are bucketed by centroid, so check the 3x3 neighborhood to catch wide footprints
-    for (let pass = 0; pass < 2; pass++) {
-      const baseGx = Math.floor(px / cellSize);
-      const baseGz = Math.floor(pz / cellSize);
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const list = cells[`${baseGx + dx}_${baseGz + dz}`];
-          if (!list) continue;
-          for (let i = 0; i < list.length; i++) {
-            const box = list[i];
-            const minX = box[0];
-            const minZ = box[1];
-            const maxX = box[2];
-            const maxZ = box[3];
-
-            // Quick reject outside expanded AABB
-            if (px < minX - rad || px > maxX + rad || pz < minZ - rad || pz > maxZ + rad) {
-              continue;
-            }
-
-            const cx = Math.max(minX, Math.min(px, maxX));
-            const cz = Math.max(minZ, Math.min(pz, maxZ));
-            const diffX = px - cx;
-            const diffZ = pz - cz;
-            const distSq = diffX * diffX + diffZ * diffZ;
-
-            if (distSq === 0) {
-              // Strictly inside AABB — eject via nearest wall
-              const dLeft = px - minX;
-              const dRight = maxX - px;
-              const dTop = pz - minZ;
-              const dBot = maxZ - pz;
-              const minD = Math.min(dLeft, dRight, dTop, dBot);
-              if (minD === dLeft) px = minX - rad;
-              else if (minD === dRight) px = maxX + rad;
-              else if (minD === dTop) pz = minZ - rad;
-              else pz = maxZ + rad;
-              hit = true;
-            } else if (distSq < rad * rad) {
-              const dist = Math.sqrt(distSq);
-              const push = rad - dist;
-              px += (diffX / dist) * push;
-              pz += (diffZ / dist) * push;
-              hit = true;
-            }
-          }
-        }
-      }
-    }
-
-    if (!Number.isFinite(px) || !Number.isFinite(pz)) {
-      return { x: Number.isFinite(x) ? x : 0, z: Number.isFinite(z) ? z : 0, hit: false };
-    }
-    return { x: px, z: pz, hit };
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1494,7 +1422,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   propGroups.shopRows = buildInstancedGroup(propsGroup, shopRowModel, POLYFORK_SHOP_ROWS, { name: 'pf_shopRows', castShadow: true, receiveShadow: true });
   propGroups.fountains = buildInstancedGroup(propsGroup, parkFountainModel, POLYFORK_FOUNTAINS, { name: 'pf_fountains', castShadow: true, receiveShadow: true });
 
-  // Register lightweight runtime AABBs so players/cars collide naturally with placed 3D storefronts
+  // Register runtime footprints so players/cars collide naturally with placed 3D storefronts
   if (colliders?.cells) {
     const cellSize = Number(colliders.cellSize) || 200;
     const allShowcase = [...POLYFORK_BANKS, ...POLYFORK_CORNER_SHOPS, ...POLYFORK_DINERS, ...POLYFORK_SHOP_ROWS, ...POLYFORK_FOUNTAINS];
@@ -1502,7 +1430,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
       const r = b.colRad || 4.0;
       const key = `${Math.floor(b.x / cellSize)}_${Math.floor(b.z / cellSize)}`;
       if (!colliders.cells[key]) colliders.cells[key] = [];
-      colliders.cells[key].push([b.x - r, b.z - r, b.x + r, b.z + r]);
+      colliders.cells[key].push(squareCollider(b.x, b.z, r, b.yaw));
     }
   }
 
