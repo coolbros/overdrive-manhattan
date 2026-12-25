@@ -136,6 +136,10 @@ const server = http.createServer((req, res) => {
   try {
     decoded = decodeURIComponent(cleanUrl === '/' ? '/index.html' : cleanUrl);
   } catch {
+    decoded = null;
+  }
+  // fs.stat throws on a null byte instead of reporting an error, which would stop the server
+  if (decoded === null || decoded.includes('\0')) {
     res.writeHead(400, { 'Content-Type': 'text/plain' });
     return res.end('Bad Request');
   }

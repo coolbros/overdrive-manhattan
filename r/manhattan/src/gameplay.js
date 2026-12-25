@@ -33,6 +33,7 @@ const VENUE_FALLBACK_COLORS = {
   apartment: '#6366f1',
 };
 
+const VENUE_PAYOUT_COOLDOWN_SECS = 60.0; // free rewards (shifts, bank bonus, rest) per venue
 const COIN_COLLECT_RADIUS = 3.6;
 const COIN_RESPAWN_SECS = 45.0;
 const WAYPOINT_ARRIVE_RADIUS = 15.0;
@@ -193,6 +194,7 @@ export class GameplaySystem {
 
     this._groundY = Number(this.world?.getGroundY?.() ?? 0.30);
     this._subwayCursor = 0;
+    this._venueReadyAt = new Map(); // venue id -> _elapsed time when it pays out again
     this._lastFx = null;
     this._lastFz = null;
     this._elapsed = 0;
@@ -589,6 +591,24 @@ export class GameplaySystem {
     const { venue, actionType, cost } = prompt;
     const name = venue.name || 'Venue';
     const s = this.stats;
+
+    // Venues that charge nothing would otherwise be an endless source of cash and XP
+    if (cost === 0 && actionType !== 'subway') {
+      const venueKey = venue.id ?? name;
+      const wait = Math.ceil((this._venueReadyAt.get(venueKey) ?? 0) - this._elapsed);
+      if (wait > 0) {
+        return {
+          ok: false,
+          toast: `${name} has nothing more for you yet. Come back in ${wait}s`,
+          soundType: 'error',
+          leveledUp: false,
+          level: s.level,
+          venue,
+          subwayHub: null,
+        };
+      }
+      this._venueReadyAt.set(venueKey, this._elapsed + VENUE_PAYOUT_COOLDOWN_SECS);
+    }
 
     if (cost > 0 && !this.spendCash(cost)) {
       return {

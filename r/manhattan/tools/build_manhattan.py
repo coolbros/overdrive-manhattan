@@ -3,14 +3,17 @@
   - assets/city/chunks/tile_{cx}_{cz}.glb  (500m x 500m Manhattan chunks, walls/roofs/roads/parks)
   - assets/city/manhattan_land.glb         (accurate Manhattan island + shoreline landmass w/ seawalls)
   - assets/city/manifest.json              (chunk list, bounds, landmark list, origin)
-  - assets/data/colliders.json             (fast 2D AABB building colliders for 60 FPS driving)
+  - assets/data/colliders.json             (2D building footprint colliders for 60 FPS driving)
   - assets/data/traffic_lanes.json         (real CSCL street segments for NYC taxi/police traffic!)
   - assets/data/props_placements.json      (streetlights, trees, traffic lights, hydrants, carts, subways)
   - assets/data/minimap.png                (crisp real Manhattan minimap raster!)
+
+Run with --colliders-only to rewrite just colliders.json.
 """
 import json
 import math
 import os
+import sys
 import time
 import numpy as np
 from PIL import Image, ImageDraw
@@ -80,6 +83,25 @@ def inside_exclusion(x, z, excls):
     return False
 
 
+def collider_record(poly_xz, h):
+    """[minX, minZ, maxX, maxZ, height, x0, z0, x1, z1, ...] for src/collision.js.
+
+    The street grid is rotated ~29 degrees, so a bounding box alone sticks out into the road.
+    The box is only the quick reject; the outline after it is the real wall.
+    """
+    simple = poly_xz.simplify(FOOTPRINT_TOLERANCE, preserve_topology=True)
+    minx, minz, maxx, maxz = poly_xz.bounds
+    rec = [round(minx, 1), round(minz, 1), round(maxx, 1), round(maxz, 1), round(h, 1)]
+    for x, z in list(simple.exterior.coords)[:-1]:
+        rec += [round(x, 1), round(z, 1)]
+    return rec
+
+
+def write_colliders(colliders):
+    with open(os.path.join(DATA_OUT, "colliders.json"), "w", encoding="utf-8") as f:
+        json.dump({"cellSize": 200.0, "cells": colliders}, f, separators=(",", ":"))
+
+
 def district_wall_color(x, z, h):
     lat = ORIGIN_LAT - z / M_PER_LAT
     if lat > 40.764:
@@ -146,12 +168,16 @@ class MeshAccum:
         return m
 
 
+MIN_BUILDING_AREA = 12.0  # m2; smaller footprints are not drawn, so they must not collide either
+FOOTPRINT_TOLERANCE = 0.45  # m; shared by the mesh and the collider so walls stop you where you see them
+
+
 def extrude_building_to_accums(poly_xz, h, wall_acc, roof_acc, wcol):
     """Extrude 2D shapely Polygon in (x, z) meters to y=[0..h] with world-space UVs in meters!"""
-    if poly_xz.is_empty or poly_xz.area < 12.0 or h < 3.0:
+    if poly_xz.is_empty or poly_xz.area < MIN_BUILDING_AREA or h < 3.0:
         return
     # Simplify gently to cut redundant colinear vertices (massive FPS win!)
-    poly_xz = poly_xz.simplify(0.45, preserve_topology=True)
+    poly_xz = poly_xz.simplify(FOOTPRINT_TOLERANCE, preserve_topology=True)
     if poly_xz.is_empty or not isinstance(poly_xz, Polygon):
         return
     ext = list(poly_xz.exterior.coords)
@@ -259,7 +285,7 @@ def add_flat_poly(acc, poly_xz, y, col_rgba, uv_scale=30.0):
     acc.add_tris(rv, tris, (0.0, 1.0, 0.0), ruvs, col_rgba)
 
 
-def main():
+def main(colliders_only=False):
     t0 = time.time()
     print("=== BUILDING REAL MANHATTAN CHUNKED 3D CITY ===")
     excls = load_landmark_exclusions()
@@ -300,7 +326,7 @@ def main():
     # --- 1. BUILDINGS (5zhs-2jue) ---
     print("1. Processing buildings.geojson...")
     bdata = json.load(open(os.path.join(RAW, "buildings.geojson"), encoding="utf-8"))
-    colliders = {}  # cell "gx_gz" (200m) -> [[x0,z0,x1,z1,h], ...]
+    colliders = {}  # cell "gx_gz" (200m) -> [collider_record, ...]
     b_count = 0
     b_skipped_excl = 0
 
@@ -359,12 +385,15 @@ def main():
             shade = min(140, 48 + int(h_m * 0.45))
             mm_draw.polygon(mm_pts, fill=(shade, shade + 10, shade + 28))
 
-            # Fast 2D AABB collider (200m spatial hash)
-            minx, minz, maxx, maxz = pxz.bounds
+            # 2D footprint collider (200m spatial hash)
             gx, gz = int(math.floor(c.x / 200.0)), int(math.floor(c.y / 200.0))
-            colliders.setdefault(f"{gx}_{gz}", []).append([round(minx, 1), round(minz, 1), round(maxx, 1), round(maxz, 1), round(h_m, 1)])
+            if pxz.area >= MIN_BUILDING_AREA:
+                colliders.setdefault(f"{gx}_{gz}", []).append(collider_record(pxz, h_m))
             b_count += 1
     print(f"  Built {b_count} buildings (skipped {b_skipped_excl} overlapping hero landmarks)")
+    if colliders_only:
+        write_colliders(colliders)
+        return
 
     # --- 2. PARKS (enfh-gkve) ---
     print("2. Processing parks.geojson...")
@@ -648,8 +677,7 @@ def main():
             "chunks": chunk_meta,
             "excludedLandmarks": len(excls),
         }, f)
-    with open(os.path.join(DATA_OUT, "colliders.json"), "w", encoding="utf-8") as f:
-        json.dump({"cellSize": 200.0, "cells": colliders}, f)
+    write_colliders(colliders)
     with open(os.path.join(DATA_OUT, "traffic_lanes.json"), "w", encoding="utf-8") as f:
         json.dump(traffic_lanes, f)
     with open(os.path.join(DATA_OUT, "props_placements.json"), "w", encoding="utf-8") as f:
@@ -671,4 +699,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(colliders_only="--colliders-only" in sys.argv[1:])

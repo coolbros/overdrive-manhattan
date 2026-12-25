@@ -21,6 +21,8 @@ node r/manhattan/server.mjs 8770 8766
 
 Open **`http://127.0.0.1:8770/`** in Chrome/Edge and click **Enter Manhattan**.
 
+Run the tests with `node --test "r/manhattan/tests/*.test.mjs"` (Node.js 22.15 or newer).
+
 | Key | Action |
 |---|---|
 | `WASD` / Arrows | Drive / Walk |

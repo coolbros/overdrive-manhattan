@@ -51,7 +51,8 @@ export const LANDMARKS = {
   },
   empireState: {
     id: 'empireState', name: 'Empire State / 34th St', borough: 'MIDTOWN SOUTH',
-    lat: 40.7484, lon: -73.9857, yaw: Math.PI,
+    // On 5th Ave at 34th St, facing south (40.7484, -73.9857 is inside the tower)
+    lat: 40.74845, lon: -73.98456, yaw: -0.51,
   },
 };
 

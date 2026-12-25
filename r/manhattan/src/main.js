@@ -957,6 +957,8 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if ((e.code === 'Space' || e.code.startsWith('Arrow')) && mode === 'play') e.preventDefault();
   if (mode !== 'play') return;
+  // Holding a key acts once. Only the weapon keeps firing while held.
+  if (e.repeat && e.code !== 'KeyF') return;
 
   if (e.code === 'KeyE') {
     const car = vehicles.getPlayerCar();
