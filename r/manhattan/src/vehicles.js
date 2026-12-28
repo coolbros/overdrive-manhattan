@@ -1006,9 +1006,11 @@ export class VehicleSystem {
       sourceUrl: spec.file,
     });
 
-    // Resolve building overlap for the new vehicle's collision radius (important when swapping to the 10.5m bus).
+    // Resolve building overlap for the new vehicle's collision radius (important when swapping to the 10.5m bus or van).
     if (typeof this.world?.resolveCircle === 'function') {
-      const colR = Math.min(2.6, Math.max(1.45, rig.dims.halfL * 0.56));
+      const colR = (spec.id === 'bus' || rig.dims.length > 7.0)
+        ? 3.2
+        : (spec.id === 'taxivan' ? 2.8 : 2.4);
       const res = this.world.resolveCircle(px, pz, colR);
       if (res && Number.isFinite(res.x) && Number.isFinite(res.z)) {
         px = res.x;
@@ -1117,6 +1119,7 @@ export class VehicleSystem {
       mesh: p.mesh,
       nitro: p.nitro,
       steerInput: p.steerInput || 0,
+      dims: p.dims,
       spec: p.spec,
     };
   }

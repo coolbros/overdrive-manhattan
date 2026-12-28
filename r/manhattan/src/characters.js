@@ -1651,6 +1651,40 @@ export class CharacterSystem {
     return this.npcs;
   }
 
+  getPedestrians() {
+    return this.pedestrians;
+  }
+
+  scatterNear(x, z, radius = 16) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || radius <= 0) return 0;
+    const r2 = radius * radius;
+    let scattered = 0;
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const ped = this.pedestrians[i];
+      if (!ped || ped.ko || ped.mesh?.visible === false) continue;
+      const dx = ped.x - x;
+      const dz = ped.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > r2) continue;
+      const dist = Math.sqrt(d2);
+      // Push sideways/away from horn source, picking a deterministic side when directly centered.
+      let nx = dist > 0.05 ? dx / dist : (i % 2 === 0 ? 1 : -1);
+      let nz = dist > 0.05 ? dz / dist : 0;
+      const push = 2.0 + (1 - dist / radius) * 2.2;
+      const next = this._resolveCircle(ped.x + nx * push, ped.z + nz * push, 0.35);
+      ped.x = next.x;
+      ped.z = next.z;
+      ped.y = this._sampleGroundY(ped.x, ped.z);
+      ped.yaw = Math.atan2(nx, nz);
+      if (ped.mesh) {
+        ped.mesh.position.set(ped.x, ped.y, ped.z);
+        ped.mesh.rotation.y = ped.yaw;
+      }
+      scattered++;
+    }
+    return scattered;
+  }
+
   setNPCBubble(id, text, mood) {
     const key = String(id || '').toLowerCase();
     const npc = this.npcs.find((n) => n.id === key || n.name.toLowerCase() === key);

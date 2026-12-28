@@ -175,6 +175,7 @@ export class MissionSystem {
 
     // Mission definitions & runtime state
     this._missions = buildMissionDefs();
+    this._savedProgress = new Map();
     this._completedCounts = {};
     for (const m of this._missions) {
       this._completedCounts[m.id] = 0;
@@ -499,6 +500,7 @@ export class MissionSystem {
       }
 
       if (this._active?.id === 'bank_heist' && this._active.vaultCracked && !this._active.completed) {
+        this._savedProgress.delete('bank_heist');
         this._active.vaultCracked = false;
         this._active.stage = 0;
         this._active.progress = 0;
@@ -874,27 +876,67 @@ export class MissionSystem {
     this._missionIndex = idx;
     const def = this._missions[idx];
 
-    this._active = {
-      id: def.id,
-      title: def.title,
-      objective: def.objective,
-      progress: 0,
-      target: def.target,
-      timeLeft: def.timeLimit !== null ? Number(def.timeLimit) : null,
-      reward: { cash: def.reward.cash, xp: def.reward.xp },
-      stage: 0,
-      checkpoint: null,
-      vaultCracked: false,
-      completed: false,
-    };
+    // Snapshot incomplete active mission progress so cycling away & back doesn't wipe it
+    if (this._active?.id && !this._active.completed) {
+      if (this._active.id !== def.id || safeOpts.fresh !== true) {
+        this._savedProgress.set(this._active.id, {
+          progress: this._active.progress,
+          stage: this._active.stage,
+          objective: this._active.objective,
+          timeLeft: this._active.timeLeft,
+          vaultCracked: this._active.vaultCracked,
+          checkpoint: this._active.checkpoint ? { ...this._active.checkpoint } : null,
+        });
+      }
+    }
 
-    const firstCp = def.checkpoints?.[0] || null;
-    this._setRingCheckpoint(firstCp);
+    if (safeOpts.fresh === true) {
+      this._savedProgress.delete(def.id);
+    }
+    const saved = safeOpts.fresh !== true ? this._savedProgress.get(def.id) : null;
+
+    if (saved) {
+      this._active = {
+        id: def.id,
+        title: def.title,
+        objective: saved.objective,
+        progress: saved.progress,
+        target: def.target,
+        timeLeft: saved.timeLeft,
+        reward: { cash: def.reward.cash, xp: def.reward.xp },
+        stage: saved.stage,
+        checkpoint: null,
+        vaultCracked: Boolean(saved.vaultCracked),
+        completed: false,
+      };
+      this._setRingCheckpoint(saved.checkpoint);
+    } else {
+      this._active = {
+        id: def.id,
+        title: def.title,
+        objective: def.objective,
+        progress: 0,
+        target: def.target,
+        timeLeft: def.timeLimit !== null ? Number(def.timeLimit) : null,
+        reward: { cash: def.reward.cash, xp: def.reward.xp },
+        stage: 0,
+        checkpoint: null,
+        vaultCracked: false,
+        completed: false,
+      };
+
+      const firstCp = def.checkpoints?.[0] || null;
+      this._setRingCheckpoint(firstCp);
+    }
 
     const cb = callbacks || this._lastCallbacks || {};
     if (!safeOpts?.silent) {
       this.audio?.play?.('mission_start');
-      cb.onToast?.(`Mission: ${def.title} — ${def.objective}`);
+      if (saved && def.id === 'bank_heist' && saved.vaultCracked) {
+        cb.onToast?.(`Resumed: ${def.title} — ${this._active.objective}`);
+      } else {
+        cb.onToast?.(`Mission: ${def.title} — ${this._active.objective}`);
+      }
     }
 
     return this.getActiveMission();
@@ -912,6 +954,7 @@ export class MissionSystem {
     this._setRingCheckpoint(null);
 
     const def = this._missions[this._missionIndex];
+    this._savedProgress.delete(def.id);
     const cash = def.reward.cash;
     const xp = def.reward.xp;
     this._completedCounts[def.id] = (this._completedCounts[def.id] || 0) + 1;
@@ -1125,7 +1168,8 @@ export class MissionSystem {
         if (this._active.timeLeft <= 0) {
           const title = this._active.title;
           cb.onToast?.(`Time's up on ${title}! Restarting…`);
-          this.startMission(this._active.id, { silent: true, callbacks: cb });
+          this._savedProgress.delete(this._active.id);
+          this.startMission(this._active.id, { silent: true, fresh: true, callbacks: cb });
           return;
         }
       }

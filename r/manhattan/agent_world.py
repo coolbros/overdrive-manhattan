@@ -546,6 +546,7 @@ class ManhattanAgentWorld:
                 "qValues": {"rest": 0.0, "work": 0.0, "buy_food": 0.0, "ally": 0.0},
                 "interacted": {},
                 "allies": [],
+                "playerAlly": False,
                 "homeVenue": home_v,
                 "workVenue": work_v,
                 "foodVenue": food_v,
@@ -822,7 +823,7 @@ class ManhattanAgentWorld:
             alive_count = sum(1 for a in self.agents if a["alive"])
             restock = max(8, round(28 * (alive_count / 120.0)))
             self.food_availability = min(500, self.food_availability + restock)
-            if self.tick_count % 6 == 0:
+            if self.tick_count % 30 == 0:
                 self.sim_day += 1
                 # Subtle living rent/upkeep per sim day so wealthy agents don't pin at $500 forever
                 for a in self.agents:
@@ -913,18 +914,40 @@ class ManhattanAgentWorld:
                     tv = a["foodVenue"]
 
                 else:  # ally
-                    other = self.agents[self.rng.randint(0, self.num_agents - 1)]
-                    if other["idx"] != idx and a["money"] >= 12.0 and a["energy"] > 22.0 and a["food"] >= 1.0:
-                        a["money"] -= 6.0
-                        a["energy"] = max(0.0, a["energy"] - 14.0)
-                        oid = other["id"]
-                        a["interacted"][oid] = round(a["interacted"].get(oid, 0.0) + 1.2, 1)
-                        other["interacted"][a["id"]] = round(other["interacted"].get(a["id"], 0.0) + 1.2, 1)
-                        if oid not in a["allies"] and len(a["allies"]) < 8:
+                    if a["money"] >= 12.0 and a["energy"] > 22.0 and a["food"] >= 1.0:
+                        my_npc_allies = sum(1 for oid in a["allies"] if oid != "player")
+                        other = None
+                        n_agents = len(self.agents)
+                        if my_npc_allies < 8 and n_agents > 1:
+                            for _ in range(6):
+                                cand = self.agents[self.rng.randint(0, n_agents - 1)]
+                                if (
+                                    cand["idx"] != idx
+                                    and cand["alive"]
+                                    and cand["id"] not in a["allies"]
+                                    and sum(1 for oid in cand["allies"] if oid != "player") < 8
+                                ):
+                                    other = cand
+                                    break
+                        if other is not None:
+                            a["money"] -= 6.0
+                            a["energy"] = max(0.0, a["energy"] - 14.0)
+                            oid = other["id"]
+                            a["interacted"][oid] = round(a["interacted"].get(oid, 0.0) + 1.2, 1)
+                            other["interacted"][a["id"]] = round(other["interacted"].get(a["id"], 0.0) + 1.2, 1)
                             a["allies"].append(oid)
-                        if a["id"] not in other["allies"] and len(other["allies"]) < 8:
                             other["allies"].append(a["id"])
-                        succeeded = True
+                            succeeded = True
+                        else:
+                            # Already at ally cap or no unmaxed new peer found: free hangout upkeep
+                            a["energy"] = max(0.0, a["energy"] - 3.0)
+                            npc_existing = [oid for oid in a["allies"] if oid != "player" and oid in self.agent_by_id]
+                            if npc_existing:
+                                friend = self.agent_by_id[self.rng.choice(npc_existing)]
+                                fid = friend["id"]
+                                a["interacted"][fid] = round(a["interacted"].get(fid, 0.0) + 0.3, 1)
+                                friend["interacted"][a["id"]] = round(friend["interacted"].get(a["id"], 0.0) + 0.3, 1)
+                            succeeded = True
                     tv = a["foodVenue"] if self.rng.random() < 0.6 else a["restVenue"]
 
                 # Gentle Free-City baseline rounding & keep simulation vibrant
@@ -1089,6 +1112,7 @@ class ManhattanAgentWorld:
             if not a["alive"]:
                 return {"ok": False, "error": f"agent {a['name']} is currently unavailable"}
 
+            extra: dict = {}
             old_vec = norm_state(a["money"], a["food"], a["energy"], a["health"])
             if action == "tip":
                 tip_amt = round(amount, 1)
@@ -1104,13 +1128,22 @@ class ManhattanAgentWorld:
                 msg = f"Bought food for {a['name']}!"
                 act_idx = 2
                 rew = 22.0
-            elif action == "befriend":
-                if "player" not in a["allies"] and len(a["allies"]) < 8:
+            elif action in ("befriend", "ally"):
+                if a.get("playerAlly") or "player" in a["allies"]:
+                    return {
+                        "ok": True,
+                        "alreadyAlly": True,
+                        "message": f"Already allies with {a['name']}!",
+                        "agent": self._serialize_agent(a),
+                    }
+                a["playerAlly"] = True
+                if "player" not in a["allies"]:
                     a["allies"].append("player")
                 a["energy"] = round(min(100.0, a["energy"] + 10.0), 1)
                 msg = f"You and {a['name']} are now allies!"
                 act_idx = 3
                 rew = 20.0
+                extra["alreadyAlly"] = False
             else:
                 return {"ok": False, "error": f"unsupported action: {action}"}
 
@@ -1119,13 +1152,15 @@ class ManhattanAgentWorld:
             self._train_from_replay()
             q = self.model.forward(new_vec[None, :])[0]
             a["qValues"] = {ACTIONS[k]: round(float(q[k]), 2) for k in range(4)}
-            return {"ok": True, "message": msg, "agent": self._serialize_agent(a)}
+            return {"ok": True, **extra, "message": msg, "agent": self._serialize_agent(a)}
 
     def _serialize_agent(self, a: dict, full: bool = False) -> dict:
         tv = a["targetVenue"]
-        ally_names = [
-            "You" if aid == "player" else (self.agent_by_id[aid]["name"] if aid in self.agent_by_id else aid)
-            for aid in a["allies"][:6]
+        is_player_ally = bool(a.get("playerAlly") or "player" in a["allies"])
+        npc_allies = [oid for oid in a["allies"] if oid != "player"]
+        ally_names = (["You"] if is_player_ally else []) + [
+            self.agent_by_id[aid]["name"] if aid in self.agent_by_id else aid
+            for aid in npc_allies[: (5 if is_player_ally else 6)]
         ]
         out = {
             "id": a["id"],
@@ -1151,7 +1186,8 @@ class ManhattanAgentWorld:
                 "z": tv.get("sidewalkZ", tv["z"]),
             },
             "allies": ally_names,
-            "allyCount": len(a["allies"]),
+            "allyCount": len(npc_allies) + (1 if is_player_ally else 0),
+            "playerAlly": is_player_ally,
             "modelIndex": a["modelIndex"],
         }
         if full:
@@ -1164,6 +1200,7 @@ class ManhattanAgentWorld:
             alive = sum(1 for a in self.agents if a["alive"])
             avg_money = sum(a["money"] for a in self.agents) / max(1, alive)
             total_allies = self._count_total_allies()
+            avg_allies = sum(len(a["allies"]) for a in self.agents if a["alive"]) / max(1, alive)
             action_counts = {act: 0 for act in ACTIONS}
             for a in self.agents:
                 if a["alive"]:
@@ -1182,6 +1219,7 @@ class ManhattanAgentWorld:
                 "totalTrades": self.num_trades,
                 "knownTrades": self.num_known_trades,
                 "totalAllies": total_allies,
+                "avgAllies": round(avg_allies, 1),
                 "trainingSteps": self.training_steps,
                 "loss": round(self.last_loss, 3),
                 "epsilon": round(self.epsilon, 4),
