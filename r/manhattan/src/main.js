@@ -96,6 +96,9 @@ let combat = null;
 let missions = null;
 let minimapImg = null;
 let hitstopTimer = 0;
+let koInProgress = false;
+let lastKOAt = -10;
+let camWallLift = 0;
 let downX = 0;
 let downY = 0;
 let mode = 'loading'; // 'loading' | 'title' | 'play' | 'chat' | 'places'
@@ -278,16 +281,98 @@ function renderChatter() {
 function teleportTo(lmKey) {
   const lm = LANDMARKS[lmKey];
   if (!lm || !vehicles || !characters) return;
+  const prevCar = vehicles.getPlayerCar();
+  const prevPl = characters.getPlayer();
+  const oldX = (inCar ? prevCar?.x : prevPl?.x) ?? prevCar?.x ?? 0;
+  const oldZ = (inCar ? prevCar?.z : prevPl?.z) ?? prevCar?.z ?? 0;
   const p = latLonToWorld(lm.lat, lm.lon);
   const res = world.resolveCircle(p.x, p.z, 2.2);
+  const distMoved = Math.hypot(res.x - oldX, res.z - oldZ);
   camYawOffset = 0;
+  camWallLift = 0;
   onFootCamYaw = lm.yaw;
   vehicles.teleportPlayerCar(res.x, res.z, lm.yaw);
-  characters.placePlayer(res.x + 2.8, res.z, lm.yaw);
-  currentCamPos.set(res.x - Math.sin(lm.yaw) * 10, 4.0, res.z - Math.cos(lm.yaw) * 10);
-  currentLookAt.set(res.x, 2.5, res.z);
+  const plRes = world.resolveCircle(res.x + 2.8, res.z, 0.8);
+  characters.placePlayer(plRes.x, plRes.z, lm.yaw);
+  const camFocusX = inCar ? res.x : plRes.x;
+  const camFocusZ = inCar ? res.z : plRes.z;
+  const camBack = inCar ? 9.5 : 5.2;
+  const camH = inCar ? 3.5 : 2.3;
+  let snapX = camFocusX - Math.sin(lm.yaw) * camBack;
+  let snapZ = camFocusZ - Math.cos(lm.yaw) * camBack;
+  const snapHit = world.resolveCircle(snapX, snapZ, 1.2);
+  if (snapHit.hit) {
+    snapX = snapHit.x;
+    snapZ = snapHit.z;
+  }
+  currentCamPos.set(snapX, camH, snapZ);
+  currentLookAt.set(camFocusX, inCar ? 2.65 : 2.05, camFocusZ);
+  currentCamYaw = lm.yaw;
   toast(`Teleported to ${lm.name}`, 2.4);
+  missions?.onTeleport?.(distMoved, { x: res.x, z: res.z }, missionCallbacks);
   if (mode === 'title') enterPlay();
+}
+
+function handlePlayerKO() {
+  if (koInProgress || (elapsed - lastKOAt) < 1.5) return;
+  koInProgress = true;
+  lastKOAt = elapsed;
+  try {
+    let fee = 0;
+    if (typeof gameplay?.respawnPlayer === 'function') {
+      const r = gameplay.respawnPlayer();
+      if (r && typeof r === 'object' && typeof r.fee === 'number') {
+        fee = Math.max(0, Math.round(r.fee));
+      } else if (r && typeof r === 'object' && typeof r.medicalFee === 'number') {
+        fee = Math.max(0, Math.round(r.medicalFee));
+      } else if (typeof r === 'number') {
+        fee = Math.max(0, Math.round(r));
+      }
+    } else if (gameplay?.stats) {
+      const s = gameplay.stats;
+      fee = Math.min(50, Math.max(0, Math.floor(s.cash)));
+      s.cash = Math.max(0, s.cash - fee);
+      s.health = s.maxHealth;
+      s.energy = s.maxEnergy;
+      s.food = Math.max(4, s.food);
+    }
+
+    missions?.clearWanted?.(false);
+    keys.clear();
+    hitstopTimer = 0;
+    dragging = false;
+    camYawOffset = 0;
+    camPitch = 0.05;
+    camWallLift = 0;
+
+    const lm = LANDMARKS.timesSquare;
+    const p = latLonToWorld(lm.lat, lm.lon);
+    const res = world.resolveCircle(p.x, p.z, 2.5);
+    onFootCamYaw = lm.yaw;
+    vehicles?.teleportPlayerCar?.(res.x, res.z, lm.yaw);
+    const plRes = world.resolveCircle(res.x + 2.8, res.z, 0.8);
+    characters?.placePlayer?.(plRes.x, plRes.z, lm.yaw);
+
+    const camFocusX = inCar ? res.x : plRes.x;
+    const camFocusZ = inCar ? res.z : plRes.z;
+    const camBack = inCar ? 9.5 : 5.2;
+    const camH = inCar ? 3.5 : 2.3;
+    let snapX = camFocusX - Math.sin(lm.yaw) * camBack;
+    let snapZ = camFocusZ - Math.cos(lm.yaw) * camBack;
+    const snapHit = world.resolveCircle(snapX, snapZ, 1.2);
+    if (snapHit.hit) {
+      snapX = snapHit.x;
+      snapZ = snapHit.z;
+    }
+    currentCamPos.set(snapX, camH, snapZ);
+    currentLookAt.set(camFocusX, inCar ? 2.65 : 2.05, camFocusZ);
+    currentCamYaw = lm.yaw;
+
+    audio.play('error');
+    toast(`Knocked Out! Respawned at Times Square (-$${fee} medical)`, 3.8);
+  } finally {
+    koInProgress = false;
+  }
 }
 
 function cycleTimeOfDay() {
@@ -330,16 +415,24 @@ const missionCallbacks = {
     audio.play('explosion');
   },
   onPlayerDamaged: (info) => {
+    if (koInProgress || (elapsed - lastKOAt) < 1.5) return;
     const dmg = Math.max(1, Number(typeof info === 'number' ? info : (info?.damage ?? info?.amount ?? 1)) || 1);
     audio.play('damage');
     if (gameplay) {
       if (info && typeof info === 'object' && typeof info.hp === 'number') {
-        gameplay.stats.health = Math.max(1, info.hp);
+        gameplay.stats.health = Math.max(0, info.hp);
       } else {
-        gameplay.stats.health = Math.max(1, gameplay.stats.health - dmg);
+        gameplay.stats.health = Math.max(0, gameplay.stats.health - dmg);
+      }
+      if (gameplay.stats.health <= 0) {
+        handlePlayerKO();
+        return;
       }
       toast(`NYPD bump! (-${dmg} HP)`, 1.6);
     }
+  },
+  onPlayerKO: () => {
+    handlePlayerKO();
   },
   getActiveDronePos: (refPos) => {
     if (!combat?.drones?.length) return null;
@@ -522,6 +615,10 @@ function renderPlacesList() {
     btnGo.className = 'mini-chip';
     btnGo.textContent = 'Go';
     btnGo.addEventListener('click', () => {
+      const prevCar = vehicles.getPlayerCar();
+      const prevPl = characters.getPlayer();
+      const oldX = (inCar ? prevCar?.x : prevPl?.x) ?? prevCar?.x ?? 0;
+      const oldZ = (inCar ? prevCar?.z : prevPl?.z) ?? prevCar?.z ?? 0;
       // Land 16m outside the awning/signboard facing it so the chase camera sits further back in open space
       const svx = v.sidewalkX ?? v.x;
       const svz = v.sidewalkZ ?? v.z;
@@ -533,7 +630,9 @@ function renderPlacesList() {
           break;
         }
       }
+      const distMoved = Math.hypot(target.x - oldX, target.z - oldZ);
       camYawOffset = 0;
+      camWallLift = 0;
       onFootCamYaw = target.yaw;
       vehicles.teleportPlayerCar(target.x, target.z, target.yaw);
       characters.placePlayer(target.x + 2.6, target.z, target.yaw);
@@ -541,6 +640,7 @@ function renderPlacesList() {
       audio.play('teleport');
       closePlaces();
       toast(`Arrived at ${v.name} — press [B] to interact!`, 2.8);
+      missions?.onTeleport?.(distMoved, { x: target.x, z: target.z }, missionCallbacks);
     });
     row.append(b, nm, dist, btnPin, btnGo);
     return row;
@@ -864,28 +964,63 @@ function updateCamera(dt, carState, pState) {
   const cz = targetObj.z - Math.cos(yawForCam) * dist;
   const cy = height;
 
-  // Ray-step camera against Manhattan buildings so it NEVER clips inside a wall!
+  // Ray-step camera against Manhattan buildings so it NEVER clips inside a wall or snaps steep overhead!
   let safeX = cx;
   let safeZ = cz;
   let safeY = Math.max(1.4, cy);
+  let desiredLift = 0;
   if (camMode !== 2 && world?.resolveCircle) {
-    for (let s = 1; s <= 6; s++) {
-      const t = s / 6;
+    const steps = 12;
+    const camRad = inCar ? 1.4 : 1.0;
+    const minDist = inCar ? 3.8 : 2.2;
+    const minPrev = Math.min(1, minDist / Math.max(0.01, dist));
+    const maxLift = inCar ? 1.1 : 0.6;
+    const maxSafeY = inCar ? Math.max(cy, 4.8) : Math.max(cy, 3.1);
+
+    let hitWall = false;
+    let hitPrev = 1.0;
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
       const sx = targetObj.x + (cx - targetObj.x) * t;
       const sz = targetObj.z + (cz - targetObj.z) * t;
-      const hit = world.resolveCircle(sx, sz, 2.2);
+      const hit = world.resolveCircle(sx, sz, camRad);
       if (hit.hit) {
-        const prev = Math.max(0.28, (s - 1) / 6);
-        safeX = targetObj.x + (cx - targetObj.x) * prev;
-        safeZ = targetObj.z + (cz - targetObj.z) * prev;
-        safeY = Math.max(safeY, 4.2 + (1 - prev) * 4.5);
+        hitWall = true;
+        hitPrev = Math.max(minPrev, (s - 1) / steps);
         break;
       }
     }
+    if (hitWall) {
+      safeX = targetObj.x + (cx - targetObj.x) * hitPrev;
+      safeZ = targetObj.z + (cz - targetObj.z) * hitPrev;
+      // Slide along the wall normal if minimum pullback still touches a building footprint
+      const clampedHit = world.resolveCircle(safeX, safeZ, camRad * 0.7);
+      if (clampedHit.hit) {
+        safeX = clampedHit.x;
+        safeZ = clampedHit.z;
+      }
+      desiredLift = (1 - hitPrev) * maxLift;
+      safeY = Math.min(maxSafeY, safeY + desiredLift);
+    }
+
+    const liftRate = desiredLift > camWallLift ? 6.0 : 3.2;
+    camWallLift += (desiredLift - camWallLift) * Math.min(1, dt * liftRate);
+    safeY = Math.min(maxSafeY, Math.max(1.4, cy) + camWallLift);
+
+    // Clamp height relative to actual horizontal pullback so camera never plunges straight down
+    const horizDist = Math.hypot(safeX - targetObj.x, safeZ - targetObj.z);
+    const maxHeightForDist = lookY + Math.max(1.05, horizDist * (inCar ? 0.62 : 0.48));
+    safeY = Math.max(1.35, Math.min(safeY, maxHeightForDist));
+  } else {
+    camWallLift = 0;
   }
   _wantPos.set(safeX, safeY, safeZ);
-  const lookAheadX = inCar ? Math.sin(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08)) : 0;
-  const lookAheadZ = inCar ? Math.cos(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08)) : 0;
+  const lookAheadX = inCar
+    ? Math.sin(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08))
+    : Math.sin(yawForCam) * 1.2;
+  const lookAheadZ = inCar
+    ? Math.cos(carState.yaw) * (4.2 + Math.min(3.0, speed * 0.08))
+    : Math.cos(yawForCam) * 1.2;
   _wantLook.set(
     targetObj.x + lookAheadX,
     lookY,
@@ -1074,7 +1209,7 @@ window.addEventListener('mousemove', (e) => {
   lastMouseY = e.clientY;
   camYawOffset -= dx * 0.0055;
   lastCamDragAt = elapsed;
-  camPitch = Math.max(-0.08, Math.min(0.95, camPitch + dy * 0.0035));
+  camPitch = Math.max(-0.06, Math.min(0.62, camPitch + dy * 0.0035));
 });
 canvas.addEventListener('wheel', (e) => {
   if (mode !== 'play') return;
@@ -1304,6 +1439,9 @@ async function boot() {
           combatCallbacks.policeUnits = missions?.getPoliceUnits() || [];
           combat?.update(simDt, elapsed, focusP, combatCallbacks);
           missions?.update(simDt, elapsed, focusP, inCar, missionCallbacks);
+          if (gameplay && gameplay.stats.health <= 0) {
+            handlePlayerKO();
+          }
         }
         updateCamera(rawDt, curCar, curPl);
         combat?.updateOverlay(camera, viewW, viewH);
