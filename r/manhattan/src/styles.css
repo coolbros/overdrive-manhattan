@@ -76,13 +76,14 @@ kbd {
 .chatter-item strong { margin-right: 5px; }
 .chatter-item .thought { display: block; font-size: 11px; color: #c7d9f6; font-style: italic; margin-top: 2px; }
 
-.hud-tr { position: absolute; top: 14px; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto; }
-.status-bar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
+.hud-tr { position: absolute; top: 14px; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }
+.status-bar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; pointer-events: auto; }
 .stars { color: var(--amber); font-size: 14px; letter-spacing: 2px; }
 .badge { font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 6px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); }
 .badge.cash { color: var(--mint); border-color: rgba(94,255,176,0.35); }
 .badge.model { color: var(--cyan); border-color: rgba(94,242,223,0.35); }
-.btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 460px; }
+.btn-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 460px; pointer-events: none; }
+.btn-row > .chip { pointer-events: auto; }
 .chip {
   cursor: pointer; border: 1px solid var(--border); background: rgba(10, 14, 28, 0.85); color: var(--text);
   font-size: 11px; font-weight: 700; padding: 5px 10px; border-radius: 8px; backdrop-filter: blur(8px);
@@ -111,7 +112,7 @@ kbd {
 #prompt {
   padding: 7px 14px; border-radius: 99px; background: rgba(8, 12, 26, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.24); font-size: 12px; font-weight: 700; white-space: nowrap;
-  max-width: calc(100vw - 470px); overflow: hidden; text-overflow: ellipsis;
+  max-width: calc(100vw - 500px); overflow: hidden; text-overflow: ellipsis;
 }
 
 .hud-br { position: absolute; bottom: 14px; right: 14px; }
@@ -263,7 +264,7 @@ body.wanted-pulse .minimap-wrap { animation: wantedPulse 0.9s infinite; }
 
 /* Free Guy Glasses-View Citizen Inspector Card (Live DQN) */
 .dqn-card {
-  width: 268px; padding: 10px 12px; margin-top: 2px;
+  width: 268px; padding: 10px 12px; margin-top: 2px; pointer-events: auto;
   background: rgba(10, 18, 34, 0.84); border: 1px solid rgba(64, 217, 255, 0.36);
 }
 .dqn-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 10px; font-weight: 800; }
@@ -313,4 +314,42 @@ body.wanted-pulse .minimap-wrap { animation: wantedPulse 0.9s infinite; }
 #chat-input {
   flex: 1; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border);
   background: rgba(5, 8, 18, 0.9); color: var(--text); font-size: 13px; outline: none; user-select: text;
+}
+
+/* Responsive HUD breakpoints */
+@media (max-width: 960px) {
+  .hud-tl { width: 245px; }
+  .mission-card .title { font-size: 16px; }
+  .hud-tr .btn-row { max-width: 390px; gap: 4px; }
+  .chip { padding: 4px 7px; font-size: 10px; }
+  .minimap-wrap { width: 136px; height: 136px; }
+  .speed-card { width: 184px; padding: 9px 11px; }
+  #hud-speed { font-size: 30px; }
+  .weapon-bar { padding: 3px 6px; gap: 4px; }
+  .w-chip { font-size: 9px; padding: 3px 6px; }
+  .w-chip kbd { font-size: 8px; padding: 0 3px; margin-right: 2px; }
+  .w-hint { font-size: 8.5px; margin-left: 2px; }
+  .w-hint kbd { font-size: 8px; padding: 0 3px; margin-right: 1px; }
+  #prompt { max-width: calc(100vw - 420px); font-size: 11px; padding: 6px 11px; }
+  #toast { max-width: calc(100vw - 420px); font-size: 11px; padding: 5px 11px; }
+}
+
+@media (max-height: 640px) {
+  .hud-tl { gap: 6px; }
+  .mission-card { padding: 8px 11px; }
+  .active-mission-card { padding: 7px 10px; }
+  .hud-tr { gap: 5px; }
+  .status-bar { padding: 5px 10px; gap: 8px; }
+  .dqn-card { width: 248px; padding: 7px 10px; margin-top: 0; }
+  .dqn-head { margin-bottom: 4px; }
+  .dqn-dest { margin: 2px 0 4px; }
+  .dqn-bars { gap: 3px; }
+  .q-grid { margin-top: 5px; padding-top: 5px; }
+  .q-bar { height: 14px; }
+  .dqn-foot { margin-top: 5px; }
+  #dqn-allies { max-width: 108px; }
+}
+
+@media (min-width: 1200px) {
+  .btn-row { max-width: 640px; }
 }

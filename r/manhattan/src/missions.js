@@ -13,9 +13,11 @@ const POLICE_TARGET_LEN = 4.95;
 const POLICE_MAX_HP = 160;
 const POLICE_RAM_DAMAGE = 1;
 const POLICE_RAM_COOLDOWN = 2.2;
-const POLICE_RADIUS = 2.4;
+const POLICE_RADIUS = 2.5;
 const POLICE_BOUNTY_CASH = 200;
 const POLICE_BOUNTY_XP = 50;
+
+const TELEPORT_CLEAR_DIST = 180.0;
 
 const ESCAPE_DURATION = 16.0;
 const ESCAPE_CLEAR_DIST = 36.0;
@@ -141,6 +143,7 @@ export class MissionSystem {
     this._disposed = false;
     this._elapsed = 0;
     this._lastPlayerPos = { x: 0, z: 0 };
+    this._hasLastPlayerPos = false;
     this._lastCallbacks = {};
 
     // Wanted / Chase state
@@ -476,6 +479,43 @@ export class MissionSystem {
     return { wantedLevel: 0, heat: 0, escapeTimer: 0 };
   }
 
+  onTeleport(distMoved, newPos = null, callbacks = null) {
+    const safeDist = Number.isFinite(Number(distMoved)) ? Math.max(0, Number(distMoved)) : 0;
+    const pt = extractXZ(newPos);
+    if (pt) {
+      this._lastPlayerPos.x = pt.x;
+      this._lastPlayerPos.z = pt.z;
+      this._hasLastPlayerPos = true;
+    }
+
+    const cb = callbacks || this._lastCallbacks || {};
+    let cleared = false;
+    let bankReset = false;
+
+    if (safeDist >= TELEPORT_CLEAR_DIST) {
+      if (this.wantedLevel > 0 || this.heat > 0 || this.policeUnits.length > 0) {
+        this.clearWanted(false, cb);
+        cleared = true;
+      }
+
+      if (this._active?.id === 'bank_heist' && this._active.vaultCracked && !this._active.completed) {
+        this._active.vaultCracked = false;
+        this._active.stage = 0;
+        this._active.progress = 0;
+        this._active.objective = 'Return to Free City Bank & escape without fast-traveling';
+        const def = this._missions[this._missionIndex];
+        this._setRingCheckpoint(def?.checkpoints?.[0] || null);
+        bankReset = true;
+      }
+
+      if (cleared) {
+        cb.onToast?.('Lost NYPD pursuit via fast travel!');
+      }
+    }
+
+    return { cleared, bankReset, distMoved: safeDist };
+  }
+
   getWantedState() {
     return {
       wantedLevel: this.wantedLevel,
@@ -670,6 +710,9 @@ export class MissionSystem {
       phase: Math.random() * Math.PI * 2,
       stuckTimer: 0,
       strafeSign: slotIndex % 2 === 0 ? 1 : -1,
+      wallNormalX: 0,
+      wallNormalZ: 0,
+      wallAvoidTimer: 0,
       mesh: root,
       position: root.position,
       bodyGroup,
@@ -986,8 +1029,15 @@ export class MissionSystem {
 
     const pt = extractXZ(playerPos);
     if (pt) {
+      if (this._hasLastPlayerPos) {
+        const jumpDist = Math.hypot(pt.x - this._lastPlayerPos.x, pt.z - this._lastPlayerPos.z);
+        if (jumpDist >= TELEPORT_CLEAR_DIST) {
+          this.onTeleport(jumpDist, pt, cb);
+        }
+      }
       this._lastPlayerPos.x = pt.x;
       this._lastPlayerPos.z = pt.z;
+      this._hasLastPlayerPos = true;
     }
 
     // 1. Wanted countdown & escape bonus (paused/reset while any alive cop is within 36m)
@@ -1134,13 +1184,17 @@ export class MissionSystem {
     const pz = Number(playerPos?.z) || 0;
     const stopDist = isInCar ? 8.4 : 4.8;
     const ramDist = isInCar ? 6.6 : 5.4;
+    const subStepMaxDist = 0.75;
+    const maxSubSteps = 8;
+    const playerSepDist = isInCar ? 4.4 : 3.2;
 
     for (let i = 0; i < this.policeUnits.length; i++) {
       const unit = this.policeUnits[i];
-      if (!unit.alive) continue;
+      if (!unit || !unit.alive) continue;
 
       if (unit.attackCooldown > 0) unit.attackCooldown = Math.max(0, unit.attackCooldown - dt);
       if (unit.spawnGrace > 0) unit.spawnGrace = Math.max(0, unit.spawnGrace - dt);
+      if (unit.wallAvoidTimer > 0) unit.wallAvoidTimer = Math.max(0, unit.wallAvoidTimer - dt);
 
       // Hit flash decay (restores native GLB emissive color & intensity)
       if (unit.hitFlash > 0) {
@@ -1176,16 +1230,27 @@ export class MissionSystem {
         unit.z = respawn.z;
         unit.vx = 0;
         unit.vz = 0;
+        unit.wallAvoidTimer = 0;
+        unit.stuckTimer = 0;
         unit.yaw = Math.atan2(px - unit.x, pz - unit.z);
         unit.spawnGrace = 0.8;
       } else {
         const dirX = dist > 0.01 ? dx / dist : 0;
         const dirZ = dist > 0.01 ? dz / dist : 1;
 
-        // Smooth yaw steering toward player (with slight wall-avoidance strafe if stuck)
+        // Smooth yaw steering toward player (with wall-normal tangent detour or stuck strafe)
         let steerX = dirX;
         let steerZ = dirZ;
-        if (unit.stuckTimer > 0.35) {
+        if (unit.wallAvoidTimer > 0) {
+          const wnx = unit.wallNormalX || 0;
+          const wnz = unit.wallNormalZ || 0;
+          const t1x = -wnz;
+          const t1z = wnx;
+          const dot1 = t1x * dirX + t1z * dirZ;
+          const tangSign = Math.abs(dot1) > 0.15 ? (dot1 >= 0 ? 1 : -1) : unit.strafeSign;
+          steerX = t1x * tangSign * 0.92 + wnx * 0.25;
+          steerZ = t1z * tangSign * 0.92 + wnz * 0.25;
+        } else if (unit.stuckTimer > 0.35) {
           steerX += -dirZ * unit.strafeSign * 0.9;
           steerZ += dirX * unit.strafeSign * 0.9;
         }
@@ -1210,11 +1275,11 @@ export class MissionSystem {
         unit.vx += (targetVx - unit.vx) * accelBlend;
         unit.vz += (targetVz - unit.vz) * accelBlend;
 
-        // Gentle separation from fellow police cruisers
+        // Gentle steering separation from fellow police cruisers
         for (let j = 0; j < this.policeUnits.length; j++) {
           if (i === j) continue;
           const other = this.policeUnits[j];
-          if (!other.alive) continue;
+          if (!other || !other.alive) continue;
           const sx = unit.x - other.x;
           const sz = unit.z - other.z;
           const sDist = Math.hypot(sx, sz);
@@ -1227,12 +1292,44 @@ export class MissionSystem {
 
         const prevX = unit.x;
         const prevZ = unit.z;
-        const nextX = unit.x + unit.vx * dt;
-        const nextZ = unit.z + unit.vz * dt;
-        const resolved = this._safeResolve(nextX, nextZ, unit.radius);
+        const totalDisp = Math.hypot(unit.vx, unit.vz) * dt;
+        const steps = clamp(Math.ceil(totalDisp / subStepMaxDist), 1, maxSubSteps);
+        const subDt = dt / steps;
+        let hitWallThisFrame = false;
+        let lastWallNx = 0;
+        let lastWallNz = 0;
 
-        unit.x = resolved.x;
-        unit.z = resolved.z;
+        for (let s = 0; s < steps; s++) {
+          const targetX = unit.x + unit.vx * subDt;
+          const targetZ = unit.z + unit.vz * subDt;
+          const resolved = this._safeResolve(targetX, targetZ, unit.radius);
+          if (resolved.hit) {
+            const pnx = resolved.x - targetX;
+            const pnz = resolved.z - targetZ;
+            const pLen = Math.hypot(pnx, pnz);
+            if (pLen > 1e-4) {
+              const nx = pnx / pLen;
+              const nz = pnz / pLen;
+              // Zero out inward velocity component so the SUV slides along the facade
+              const vDotN = unit.vx * nx + unit.vz * nz;
+              if (vDotN < 0) {
+                unit.vx -= vDotN * nx;
+                unit.vz -= vDotN * nz;
+              }
+              hitWallThisFrame = true;
+              lastWallNx = nx;
+              lastWallNz = nz;
+            }
+          }
+          unit.x = resolved.x;
+          unit.z = resolved.z;
+        }
+
+        if (hitWallThisFrame) {
+          unit.wallNormalX = lastWallNx;
+          unit.wallNormalZ = lastWallNz;
+          unit.wallAvoidTimer = Math.max(unit.wallAvoidTimer || 0, 0.45);
+        }
 
         const moved = Math.hypot(unit.x - prevX, unit.z - prevZ);
         if (dist > stopDist + 2 && moved < dt * 2.2) {
@@ -1247,7 +1344,7 @@ export class MissionSystem {
 
         unit.speed = moved / Math.max(0.001, dt);
 
-        // Fair bounded ram damage (-1 HP every 2.2s, never instant-kill!)
+        // Fair bounded ram damage (-1 HP every 2.2s; reaches 0 cleanly for KO)
         const newDist = Math.hypot(px - unit.x, pz - unit.z);
         if (newDist <= ramDist && unit.attackCooldown <= 0 && unit.spawnGrace <= 0) {
           unit.attackCooldown = POLICE_RAM_COOLDOWN;
@@ -1259,13 +1356,118 @@ export class MissionSystem {
           unit.vx = nx * 10.5;
           unit.vz = nz * 10.5;
 
-          // Single source of truth: delegate health mutation to main.js when callback provided
-          if (typeof cb.onPlayerDamaged === 'function') {
+          if (this.gameplay?.stats) {
+            const curHp = Number.isFinite(this.gameplay.stats.health) ? this.gameplay.stats.health : 0;
+            const nextHp = Math.max(0, curHp - POLICE_RAM_DAMAGE);
+            this.gameplay.stats.health = nextHp;
+            if (nextHp <= 0) {
+              cb.onPlayerKO?.({ health: 0, source: 'nypd' });
+            } else if (typeof cb.onPlayerDamaged === 'function') {
+              cb.onPlayerDamaged({ damage: POLICE_RAM_DAMAGE, amount: POLICE_RAM_DAMAGE, hp: nextHp, source: 'nypd' });
+            } else {
+              cb.onToast?.(`NYPD bump! (-${POLICE_RAM_DAMAGE} HP)`);
+            }
+          } else if (typeof cb.onPlayerDamaged === 'function') {
             cb.onPlayerDamaged(POLICE_RAM_DAMAGE);
-          } else if (this.gameplay?.stats) {
-            this.gameplay.stats.health = Math.max(0, this.gameplay.stats.health - POLICE_RAM_DAMAGE);
+          }
+
+          if (!unit.alive) break;
+        }
+      }
+    }
+
+    // Second pass: unit-vs-unit separation, player-overlap pushback, and mandatory building resolution
+    for (let i = 0; i < this.policeUnits.length; i++) {
+      const a = this.policeUnits[i];
+      if (!a || !a.alive) continue;
+      for (let j = i + 1; j < this.policeUnits.length; j++) {
+        const b = this.policeUnits[j];
+        if (!b || !b.alive) continue;
+        const sx = a.x - b.x;
+        const sz = a.z - b.z;
+        const sDist = Math.hypot(sx, sz);
+        const minSep = a.radius + b.radius;
+        if (sDist < minSep) {
+          let nx;
+          let nz;
+          if (sDist > 1e-4) {
+            nx = sx / sDist;
+            nz = sz / sDist;
+          } else {
+            const ang = (i * 2.39996 + j * 1.1) % (Math.PI * 2);
+            nx = Math.cos(ang);
+            nz = Math.sin(ang);
+          }
+          const push = (minSep - sDist) * 0.5;
+          a.x += nx * push;
+          a.z += nz * push;
+          b.x -= nx * push;
+          b.z -= nz * push;
+
+          const rvx = a.vx - b.vx;
+          const rvz = a.vz - b.vz;
+          const relN = rvx * nx + rvz * nz;
+          if (relN < 0) {
+            const imp = relN * 0.5;
+            a.vx -= imp * nx;
+            a.vz -= imp * nz;
+            b.vx += imp * nx;
+            b.vz += imp * nz;
           }
         }
+      }
+    }
+
+    for (let i = 0; i < this.policeUnits.length; i++) {
+      const unit = this.policeUnits[i];
+      if (!unit || !unit.alive) continue;
+
+      // Push SUV clear of exact player overlap before final building pass
+      const pdx = unit.x - px;
+      const pdz = unit.z - pz;
+      const pDist = Math.hypot(pdx, pdz);
+      if (pDist < playerSepDist) {
+        let nx;
+        let nz;
+        if (pDist > 1e-4) {
+          nx = pdx / pDist;
+          nz = pdz / pDist;
+        } else {
+          nx = -Math.sin(unit.yaw);
+          nz = -Math.cos(unit.yaw);
+        }
+        const pushOut = playerSepDist - pDist;
+        unit.x += nx * pushOut;
+        unit.z += nz * pushOut;
+        const vDotN = unit.vx * nx + unit.vz * nz;
+        if (vDotN < 0) {
+          unit.vx -= vDotN * nx;
+          unit.vz -= vDotN * nz;
+        }
+      }
+
+      // Final building collider resolution after all displacement, knockback, and separation pushbacks
+      const preX = unit.x;
+      const preZ = unit.z;
+      const finalRes = this._safeResolve(preX, preZ, unit.radius);
+      if (finalRes.hit) {
+        const pnx = finalRes.x - preX;
+        const pnz = finalRes.z - preZ;
+        const pLen = Math.hypot(pnx, pnz);
+        if (pLen > 1e-4) {
+          const nx = pnx / pLen;
+          const nz = pnz / pLen;
+          const vDotN = unit.vx * nx + unit.vz * nz;
+          if (vDotN < 0) {
+            unit.vx -= vDotN * nx;
+            unit.vz -= vDotN * nz;
+          }
+          unit.wallNormalX = nx;
+          unit.wallNormalZ = nz;
+          unit.wallAvoidTimer = Math.max(unit.wallAvoidTimer || 0, 0.35);
+        }
+        unit.x = finalRes.x;
+        unit.z = finalRes.z;
       }
 
       unit.mesh.position.set(unit.x, this._groundY, unit.z);

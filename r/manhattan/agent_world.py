@@ -45,6 +45,13 @@ EXPECTED_PARAM_SHAPES = {
 ECONOMY_HISTORY_LEN = 60
 CHECKPOINT_INTERVAL_TICKS = 20
 DEFAULT_LR = 0.003
+WARM_START_LR_MAX = 0.008
+WARM_START_LR_MIN = 0.001
+LIVE_LR = 0.0004
+ANCHOR_REPLAY_SIZE = 2200
+ANCHOR_BATCH_RATIO = 0.5
+WARM_START_STEPS = 2500
+NORM_VERSION = 2
 DEFAULT_EPSILON = 0.08
 MIN_EPSILON = 0.05
 EPSILON_DECAY = 0.995
@@ -187,10 +194,14 @@ class NumpyDQN:
         return loss
 
 
+_LOG_MONEY_DENOM = math.log1p(250.0)
+
+
 def norm_state(money: float, food: float, energy: float, health: float) -> np.ndarray:
-    """Normalize [money, food, energy, health] smoothly to [0..2]-ish for stable ReLU gradients."""
+    """Normalize [money, food, energy, health] smoothly to [0..1.125] for sharp ReLU gradients."""
+    m = min(max(money, 0.0), 500.0)
     return np.array([
-        min(max(money, 0.0), 500.0) / 250.0,
+        math.log1p(m) / _LOG_MONEY_DENOM,
         min(max(food, 0.0), 12.0) / 10.0,
         min(max(energy, 0.0), 100.0) / 100.0,
         min(max(health, 0.0), 10.0) / 10.0,
@@ -245,11 +256,12 @@ class ManhattanAgentWorld:
         self.target_model.copy_from(self.model)
         self._replay_cap = 8000
         self.replay: list[tuple] = []
+        self.anchor_replay: list[tuple] = []
         self._replay_pos = 0
         self.economy_history = collections.deque(maxlen=ECONOMY_HISTORY_LEN)
-        self.batch_size = 64
+        self.batch_size = 128
         self.gamma = 0.90
-        self.target_update_freq = 80
+        self.target_update_freq = 100
         self.training_steps = 0
         self.last_loss = 0.0
         self.epsilon = DEFAULT_EPSILON
@@ -268,19 +280,21 @@ class ManhattanAgentWorld:
         self._init_agents()
         loaded = False if retrain else self.load_checkpoint()
         if loaded:
-            # Seed a small replay buffer so live ticks can keep training smoothly
-            # without altering well-converged checkpoint weights.
-            self._populate_synthetic_replay(count=256, seed=19)
+            # Keep a dedicated immutable anchor buffer of canonical survival regimes so
+            # live online updates can adapt smoothly without catastrophic forgetting.
+            self._populate_synthetic_replay(count=ANCHOR_REPLAY_SIZE, seed=7, target="anchor")
             self._refresh_agent_q_values()
             sanity = self.check_sanity_states()
             if not all(v["ok"] for v in sanity.values()):
                 print(f"[agent_world] warn: loaded checkpoint failed sanity check {sanity}, retraining", flush=True)
                 self._reset_dqn()
                 self._warm_start_dqn()
-                self.save_checkpoint()
+                self.save_checkpoint(require_sanity=True)
+            else:
+                self.model.lr = LIVE_LR
         else:
             self._warm_start_dqn()
-            self.save_checkpoint()
+            self.save_checkpoint(require_sanity=True)
         self._record_economy_snapshot()
 
     @property
@@ -300,6 +314,7 @@ class ManhattanAgentWorld:
 
     def _replay_clear(self) -> None:
         self.replay.clear()
+        self.anchor_replay.clear()
         self._replay_pos = 0
 
     def _reset_dqn(self) -> None:
@@ -338,9 +353,31 @@ class ManhattanAgentWorld:
             }
         return results
 
-    def save_checkpoint(self) -> bool:
+    def _format_sanity_summary(self, sanity: dict[str, dict]) -> str:
+        passed = sum(1 for v in sanity.values() if v["ok"])
+        parts = []
+        for label, v in sanity.items():
+            qv = v["qValues"]
+            chosen = v["chosen"]
+            exp = v["expected"]
+            others = [val for act, val in qv.items() if act != chosen]
+            margin = qv[chosen] - (max(others) if others else 0.0)
+            status = "ok" if v["ok"] else f"FAIL(exp={exp})"
+            parts.append(f"{label}={chosen}:{status}[m={margin:+.1f}]")
+        return f"{passed}/{len(sanity)} " + " ".join(parts)
+
+    def save_checkpoint(self, require_sanity: bool = False) -> bool:
         """Atomically persist DQN weights & training metadata to dqn_checkpoint.npz."""
         with self.lock:
+            if require_sanity:
+                sanity = self.check_sanity_states()
+                if not all(v["ok"] for v in sanity.values()):
+                    print(
+                        f"[agent_world] warn: skipping checkpoint save (sanity failed: "
+                        f"{self._format_sanity_summary(sanity)})",
+                        flush=True,
+                    )
+                    return False
             snapshot = {
                 "W1": self.model.params["W1"].astype(np.float32, copy=True),
                 "b1": self.model.params["b1"].astype(np.float32, copy=True),
@@ -351,6 +388,7 @@ class ManhattanAgentWorld:
                 "training_steps": np.array(self.training_steps, dtype=np.int64),
                 "last_loss": np.array(self.last_loss, dtype=np.float32),
                 "epsilon": np.array(self.epsilon, dtype=np.float32),
+                "norm_version": np.array(NORM_VERSION, dtype=np.int64),
             }
             ckpt_path = self.checkpoint_path
 
@@ -398,6 +436,13 @@ class ManhattanAgentWorld:
                     steps = int(np.asarray(data["training_steps"]).item()) if "training_steps" in data.files else 0
                     loss = float(np.asarray(data["last_loss"]).item()) if "last_loss" in data.files else 0.0
                     eps = float(np.asarray(data["epsilon"]).item()) if "epsilon" in data.files else DEFAULT_EPSILON
+                    norm_ver = int(np.asarray(data["norm_version"]).item()) if "norm_version" in data.files else 1
+                if norm_ver != NORM_VERSION:
+                    print(
+                        f"[agent_world] warn: checkpoint norm_version={norm_ver} != {NORM_VERSION}, retraining",
+                        flush=True,
+                    )
+                    return False
                 if not math.isfinite(loss):
                     loss = 0.0
                 if not math.isfinite(eps):
@@ -581,43 +626,51 @@ class ManhattanAgentWorld:
                     r += 18.0
         return r
 
-    def _populate_synthetic_replay(self, count: int = 2200, seed: int = 7) -> None:
-        """Populate replay buffer with broad survival states plus explicit edge-case regimes."""
+    def _populate_synthetic_replay(self, count: int = ANCHOR_REPLAY_SIZE, seed: int = 7, target: str = "replay") -> None:
+        """Populate replay or dedicated anchor buffer with broad survival states plus explicit edge-case regimes."""
         rng = np.random.default_rng(seed)
-        broad_count = int(count * 0.72)
+        broad_count = int(count * 0.64)
         edge_count = max(0, count - broad_count)
         per_regime = edge_count // 4
+        if target == "anchor":
+            self.anchor_replay.clear()
+
+        def append_item(item: tuple) -> None:
+            if target == "anchor":
+                self.anchor_replay.append(item)
+            else:
+                self._replay_append(item)
 
         def add_transition(money: float, food: float, energy: float, health: float, act_idx: int) -> None:
             act = ACTIONS[act_idx]
             m_s, f_s, e_s, h_s = evaluate_state_buckets(money, food, energy, health)
             nm, nf, ne, nh = money, food, energy, health
             ok = False
-            if act == "rest" and food >= 0.8:
-                nf = max(0.0, food - 0.8)
-                ne = min(100.0, energy + 24.0)
-                nh = min(10.0, health + 1.1)
+            if act == "rest" and food >= 0.7:
+                nf = max(0.0, food - 0.7)
+                ne = min(100.0, energy + 22.0)
+                nh = min(10.0, health + 0.9)
                 ok = True
             elif act == "work" and health > 1.0 and energy > 12.0 and food >= 0.7:
                 nm = min(500.0, money + 14.0)
                 nf = max(0.0, food - 0.7)
-                ne = max(0.0, energy - 12.0)
-                nh = max(0.5, health - 0.3)
+                ne = max(0.0, energy - 11.5)
+                nh = max(0.5, health - 0.25)
                 ok = True
             elif act == "buy_food" and money >= 9.0:
                 nm = money - 9.0
                 nf = min(12.0, food + 4.0)
-                ne = max(0.0, energy - 6.0)
+                ne = max(0.0, energy - 5.0)
                 ok = True
             elif act == "ally" and money >= 12.0 and energy > 22.0 and food >= 1.0:
                 nm = money - 6.0
-                ne = energy - 16.0
+                ne = max(0.0, energy - 14.0)
                 ok = True
             rew = self._compute_reward(
                 act, m_s, f_s, e_s, h_s, ok, int(rng.integers(0, 4)), 3,
                 money=money, food=food, energy=energy, health=health,
             )
-            self._replay_append((
+            append_item((
                 norm_state(money, food, energy, health),
                 act_idx,
                 rew,
@@ -681,23 +734,43 @@ class ManhattanAgentWorld:
             )
 
     def _warm_start_dqn(self) -> None:
-        """Synthetic experience pre-training (2200 transitions, 950 Adam steps) for sharp Q-values on frame 1."""
+        """Synthetic experience pre-training on immutable anchor buffer for converged, well-separated Q-values."""
         self._replay_clear()
-        self._populate_synthetic_replay(count=2200, seed=7)
+        self._populate_synthetic_replay(count=ANCHOR_REPLAY_SIZE, seed=7, target="anchor")
+        self.model.lr = WARM_START_LR_MAX
 
-        for step in range(950):
-            self._train_from_replay()
-            if (step + 1) % self.target_update_freq == 0:
-                self.target_model.copy_from(self.model)
+        for step in range(WARM_START_STEPS):
+            frac = step / max(1, WARM_START_STEPS - 1)
+            self.model.lr = WARM_START_LR_MAX + (WARM_START_LR_MIN - WARM_START_LR_MAX) * frac
+            self._train_from_replay(mix_anchor=False)
+        self.target_model.copy_from(self.model)
 
+        # Drop to a gentler live online learning rate once warm-start has converged
+        self.model.lr = LIVE_LR
         self._refresh_agent_q_values()
+        sanity = self.check_sanity_states()
+        print(
+            f"[agent_world] warm-start sanity {self._format_sanity_summary(sanity)} "
+            f"(steps={self.training_steps}, loss={self.last_loss:.2f})",
+            flush=True,
+        )
 
-    def _train_from_replay(self) -> None:
-        n_rep = len(self.replay)
-        if n_rep < self.batch_size:
+    def _train_from_replay(self, mix_anchor: bool = True) -> None:
+        n_anchor = len(self.anchor_replay)
+        n_live = len(self.replay)
+        if mix_anchor and n_anchor > 0 and n_live > 0:
+            n_anc_take = min(n_anchor, int(round(self.batch_size * ANCHOR_BATCH_RATIO)))
+            n_live_take = min(n_live, self.batch_size - n_anc_take)
+            if n_anc_take + n_live_take < self.batch_size:
+                n_anc_take = min(n_anchor, self.batch_size - n_live_take)
+            batch = [self.anchor_replay[i] for i in self.rng.sample(range(n_anchor), n_anc_take)]
+            batch.extend(self.replay[i] for i in self.rng.sample(range(n_live), n_live_take))
+        elif n_anchor >= self.batch_size and (not mix_anchor or n_live == 0):
+            batch = [self.anchor_replay[i] for i in self.rng.sample(range(n_anchor), self.batch_size)]
+        elif n_live >= self.batch_size:
+            batch = [self.replay[i] for i in self.rng.sample(range(n_live), self.batch_size)]
+        else:
             return
-        idxs = self.rng.sample(range(n_rep), self.batch_size)
-        batch = [self.replay[i] for i in idxs]
         states = np.stack([b[0] for b in batch])
         actions = np.array([b[1] for b in batch], dtype=np.int64)
         rewards = np.array([b[2] for b in batch], dtype=np.float32)
@@ -841,7 +914,7 @@ class ManhattanAgentWorld:
 
                 else:  # ally
                     other = self.agents[self.rng.randint(0, self.num_agents - 1)]
-                    if other["idx"] != idx and a["money"] >= 6.0 and a["energy"] > 18.0:
+                    if other["idx"] != idx and a["money"] >= 12.0 and a["energy"] > 22.0 and a["food"] >= 1.0:
                         a["money"] -= 6.0
                         a["energy"] = max(0.0, a["energy"] - 14.0)
                         oid = other["id"]
@@ -882,7 +955,7 @@ class ManhattanAgentWorld:
             self._record_economy_snapshot()
             should_save = (self.tick_count % CHECKPOINT_INTERVAL_TICKS == 0)
         if should_save:
-            self.save_checkpoint()
+            self.save_checkpoint(require_sanity=True)
 
     def _count_total_allies(self) -> int:
         """Count unique undirected alliances so NPC-player links are never dropped by // 2."""
@@ -1274,7 +1347,7 @@ def main() -> None:
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        saved = WORLD.save_checkpoint() if WORLD is not None else False
+        saved = WORLD.save_checkpoint(require_sanity=True) if WORLD is not None else False
         print(f"\n[agent_world] stopped (checkpoint saved={saved}).", flush=True)
 
 

@@ -464,6 +464,15 @@ export class GameplaySystem {
     };
   }
 
+  respawnPlayer() {
+    this.stats.health = this.stats.maxHealth;
+    this.stats.energy = this.stats.maxEnergy;
+    this.stats.food = Math.max(this.stats.food, 4);
+    const fee = Math.min(this.stats.cash, 50);
+    this.stats.cash -= fee;
+    return { health: this.stats.health, fee };
+  }
+
   toggleGlassesMode() {
     this.stats.glassesMode = !this.stats.glassesMode;
     this._applyGlassesVisuals();
@@ -738,7 +747,7 @@ export class GameplaySystem {
     const pz = Number(fz);
     const hasPos = Number.isFinite(px) && Number.isFinite(pz);
 
-    // Gentle stamina drift while actively moving (never kills player; floors enforced)
+    // Gentle stamina drift while actively moving (stamina floors enforced; health can reach 0 from combat/NYPD)
     if (hasPos) {
       if (this._lastFx !== null && this._lastFz !== null) {
         const moved = Math.hypot(px - this._lastFx, pz - this._lastFz);
@@ -749,7 +758,7 @@ export class GameplaySystem {
       }
       this._lastFx = px;
       this._lastFz = pz;
-      this.stats.health = Math.max(1, this.stats.health);
+      this.stats.health = Number.isFinite(this.stats.health) ? Math.max(0, this.stats.health) : 0;
     }
 
     // Update spinning golden Free-City coins
