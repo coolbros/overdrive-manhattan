@@ -31,7 +31,7 @@ export const LANDMARKS = {
   },
   wallStreet: {
     id: 'wallStreet', name: 'Wall Street & FiDi', borough: 'LOWER MANHATTAN',
-    lat: 40.70588, lon: -74.01325, yaw: Math.PI * 0.15,
+    lat: 40.70588, lon: -74.01325, yaw: -0.56,
   },
   centralPark: {
     id: 'centralPark', name: 'Central Park South', borough: 'MIDTOWN NORTH',
@@ -39,11 +39,11 @@ export const LANDMARKS = {
   },
   brooklynBridge: {
     id: 'brooklynBridge', name: 'Brooklyn Bridge Approach', borough: 'EAST RIVER',
-    lat: 40.70883, lon: -73.99836, yaw: Math.PI * 0.72,
+    lat: 40.70883, lon: -73.99836, yaw: 0.62,
   },
   hudsonPier: {
-    id: 'hudsonPier', name: 'Hudson River Pier', borough: 'WEST SIDE · CHELSEA',
-    lat: 40.7465, lon: -74.00814, yaw: Math.PI * 0.5,
+    id: 'hudsonPier', name: 'Hudson River · Pier 57', borough: 'WEST SIDE · CHELSEA',
+    lat: 40.7465, lon: -74.00814, yaw: Math.PI,
   },
   soho: {
     id: 'soho', name: 'SoHo Garage District', borough: 'SOHO · MANHATTAN',
@@ -61,6 +61,7 @@ export function getDistrictAt(x, z) {
   if (lat > 40.764 && lon > -73.982 && lon < -73.949) return { name: 'Central Park', borough: 'UPTOWN · MANHATTAN' };
   if (lat > 40.764) return { name: lat > 40.778 ? 'Upper West / East' : 'Central Park Perimeter', borough: 'UPTOWN · MANHATTAN' };
   if (lat > 40.752 && Math.abs(lon - (-73.9855)) < 0.008) return { name: 'Times Square', borough: 'MIDTOWN · MANHATTAN' };
+  if (lat > 40.742 && lat < 40.750 && lon < -74.006) return { name: 'Hudson River · Pier 57', borough: 'WEST SIDE · CHELSEA' };
   if (lat > 40.745) return { name: lon < -73.998 ? 'Hudson Yards / Hell’s Kitchen' : 'Midtown East / Chrysler', borough: 'MIDTOWN · MANHATTAN' };
   if (lat > 40.734) return { name: lon < -73.994 ? 'Chelsea' : 'Flatiron / Gramercy', borough: 'MIDTOWN SOUTH' };
   if (lat > 40.726) return { name: lon < -73.995 ? 'West Village' : 'East Village', borough: 'LOWER MANHATTAN' };

@@ -619,6 +619,30 @@ export class GameplaySystem {
       this._venueReadyAt.set(venueKey, this._elapsed + VENUE_PAYOUT_COOLDOWN_SECS);
     }
 
+    if ((actionType === 'buy' || actionType === 'coffee') && s.food >= s.maxFood && s.energy >= s.maxEnergy) {
+      return {
+        ok: false,
+        toast: 'Already full on food & energy!',
+        soundType: 'error',
+        leveledUp: false,
+        level: s.level,
+        venue,
+        subwayHub: null,
+      };
+    }
+
+    if (actionType === 'heal' && s.health >= s.maxHealth) {
+      return {
+        ok: false,
+        toast: 'Already at full HP!',
+        soundType: 'error',
+        leveledUp: false,
+        level: s.level,
+        venue,
+        subwayHub: null,
+      };
+    }
+
     if (cost > 0 && !this.spendCash(cost)) {
       return {
         ok: false,

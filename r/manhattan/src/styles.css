@@ -68,7 +68,7 @@ kbd {
 .mission-card .title { font-size: 19px; font-weight: 800; margin-top: 2px; }
 .mission-card .sub { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
 
-#chatter-box { display: flex; flex-direction: column; gap: 6px; }
+#chatter-box { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: hidden; }
 .chatter-item {
   padding: 7px 10px; border-radius: 9px; background: rgba(7, 11, 24, 0.92);
   border: 1px solid rgba(255,255,255,0.18); font-size: 12px; line-height: 1.32;
@@ -214,11 +214,15 @@ body.wanted-pulse .minimap-wrap { animation: wantedPulse 0.9s infinite; }
   background: rgba(6, 16, 32, 0.52); backdrop-filter: blur(6px); pointer-events: auto;
 }
 .places-card { width: min(560px, 94vw); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.places-card .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.places-card .chat-head > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.places-card .chat-head .chip { flex-shrink: 0; }
+#places-sub { margin-left: 0; white-space: nowrap; flex-shrink: 0; }
 .econ-panel {
   border-radius: 10px; padding: 8px 10px; background: rgba(4, 10, 24, 0.78);
   border: 1px solid rgba(64, 217, 255, 0.25);
 }
-#econ-chart { width: 100%; height: 86px; display: block; }
+#econ-chart { width: 100%; height: 96px; display: block; }
 .econ-legend { font-size: 10px; color: #cbd5e1; margin-top: 4px; display: flex; flex-wrap: wrap; gap: 10px; }
 .cat-row { display: flex; flex-wrap: wrap; gap: 4px; }
 #places-list {
@@ -301,13 +305,13 @@ body.wanted-pulse .minimap-wrap { animation: wantedPulse 0.9s infinite; }
 }
 .mini-chip:hover { background: #0284c7; color: #fff; }
 
-#chat-modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(4, 7, 16, 0.45); pointer-events: auto; }
+#chat-modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(4, 10, 22, 0.56); backdrop-filter: blur(6px); pointer-events: auto; }
 .chat-card { width: min(500px, 92vw); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .chat-head { display: flex; align-items: center; justify-content: space-between; }
 .mood-tag { margin-left: 8px; font-size: 11px; color: var(--cyan); font-weight: 700; }
 .chat-thought { font-size: 12px; font-style: italic; color: #c7d9f6; min-height: 16px; }
-#chat-log { height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 8px; background: rgba(4, 7, 16, 0.55); user-select: text; }
-.chat-msg { padding: 6px 9px; border-radius: 8px; font-size: 13px; line-height: 1.35; }
+#chat-log { height: 190px; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 8px; background: rgba(4, 7, 16, 0.55); user-select: text; }
+.chat-msg { padding: 6px 9px; border-radius: 8px; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
 .chat-msg.user { background: rgba(94, 242, 223, 0.16); align-self: flex-end; max-width: 85%; }
 .chat-msg.npc { background: rgba(255, 255, 255, 0.08); align-self: flex-start; max-width: 88%; }
 #chat-form { display: flex; gap: 8px; }
@@ -338,6 +342,7 @@ body.wanted-pulse .minimap-wrap { animation: wantedPulse 0.9s infinite; }
   .hud-tl { gap: 6px; }
   .mission-card { padding: 8px 11px; }
   .active-mission-card { padding: 7px 10px; }
+  #chatter-box { max-height: 150px; }
   .hud-tr { gap: 5px; }
   .status-bar { padding: 5px 10px; gap: 8px; }
   .dqn-card { width: 248px; padding: 7px 10px; margin-top: 0; }
