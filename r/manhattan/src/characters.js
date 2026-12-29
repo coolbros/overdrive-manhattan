@@ -305,8 +305,27 @@ function buildProceduralClipsForRig(root) {
     };
   });
 
+  // Extra gestures for scripted characters. The city's own crowd only needs the three above.
+  const still = {
+    breath: 0, lean: 0.02, twist: 0, headYaw: 0, headPitch: 0, armLowerL: 1.46, armLowerR: 1.46, armPitchL: -0.04, armPitchR: -0.04,
+    elbowL: -0.22, elbowR: -0.22, legPitchL: 0, legPitchR: 0, kneeL: 0.03, kneeR: 0.03, ankleL: -0.03, ankleR: -0.03,
+  };
+  const extra = () => ({
+    ride: makeClip('Ride', 0.9, 12, (ph) => {
+      const s = Math.sin(ph);
+      return { ...still, lean: 0.62, headPitch: -0.3, armLowerL: 1.3, armLowerR: 1.3, armPitchL: -0.95, armPitchR: -0.95, elbowL: -0.25, elbowR: -0.25, legPitchL: -0.85 - s * 0.42, legPitchR: -0.85 + s * 0.42, kneeL: 1.15 + s * 0.4, kneeR: 1.15 - s * 0.4, ankleL: -0.2, ankleR: -0.2 };
+    }),
+    sit: makeClip('Sit', 3.6, 12, (ph) => ({ ...still, breath: Math.sin(ph) * 0.02, headYaw: Math.sin(ph) * 0.12, armPitchL: -0.62, armPitchR: -0.62, elbowL: -0.85, elbowR: -0.85, legPitchL: -1.5, legPitchR: -1.5, kneeL: 1.5, kneeR: 1.5, ankleL: 0, ankleR: 0 })),
+    hail: makeClip('Hail', 0.9, 12, (ph) => ({ ...still, twist: 0.05, armLowerR: -0.95 + Math.sin(ph) * 0.12, elbowR: -0.15 + Math.sin(ph) * 0.2, headPitch: -0.04 })),
+    pull: makeClip('Pull', 0.7, 12, (ph) => ({ ...still, lean: 0.1 - Math.max(0, Math.sin(ph)) * 0.22, armPitchR: -0.85, elbowR: -0.5 - Math.max(0, Math.sin(ph)) * 0.35, armPitchL: -0.2 })),
+    play: makeClip('Play', 0.8, 12, (ph) => ({ ...still, twist: Math.sin(ph) * 0.06, headPitch: 0.16 + Math.sin(ph * 2) * 0.05, armLowerL: 1.05, armPitchL: -0.75, elbowL: -1.1, armPitchR: -0.35, elbowR: -1.35 + Math.sin(ph * 2) * 0.22 })),
+    phone: makeClip('Phone', 2.4, 12, (ph) => ({ ...still, headYaw: 0.12 + Math.sin(ph) * 0.05, armPitchR: -0.7, elbowR: -2.1, breath: Math.sin(ph) * 0.02 })),
+    aim: makeClip('Aim', 1.6, 12, (ph) => ({ ...still, armPitchL: -1.35, armPitchR: -1.35, elbowL: -0.05, elbowR: -0.05, breath: Math.sin(ph) * 0.02 })),
+    hands: makeClip('Hands', 1.4, 12, (ph) => ({ ...still, lean: 0.16, headPitch: 0.3, armPitchL: -0.75, armPitchR: -0.75, elbowL: -1.0 + Math.sin(ph) * 0.14, elbowR: -1.0 - Math.sin(ph) * 0.14 })),
+  });
+
   if (!idle && !walk && !run) return null;
-  return { idle, walk, run };
+  return { idle, walk, run, extra };
 }
 
 function extractClipsByName(animations) {
@@ -651,9 +670,11 @@ export class CharacterSystem {
         const rawHeight = Number.isFinite(size.y) && size.y > 0.01 ? size.y : 1.8;
         let clips = extractClipsByName(gltf.animations);
         let isProcedural = false;
+        let extraClips = null;
         if (!clips) {
           const synth = buildProceduralClipsForRig(root);
           if (synth) {
+            extraClips = synth.extra;
             clips = {
               idle: synth.idle || synth.walk || synth.run,
               walk: synth.walk || synth.idle || synth.run,
@@ -663,7 +684,7 @@ export class CharacterSystem {
           }
         }
 
-        return { url, scene: root, rawHeight, clips, isProcedural };
+        return { url, scene: root, rawHeight, clips, isProcedural, extraClips };
       } catch {
         return null;
       }
@@ -1010,7 +1031,7 @@ export class CharacterSystem {
     }
   }
 
-  async init(onProgress) {
+  async init(onProgress, { cast = NPC_CAST, crowd = PEDESTRIAN_COUNT } = {}) {
     this._labelContainer = document.getElementById('npc-labels');
     this._clearPrevious();
     this._buildLaneIndex();
@@ -1026,11 +1047,11 @@ export class CharacterSystem {
 
     this._emitProgress(onProgress, 0.35, 'Summoning Juno, Silk, Mira & Guy…');
     const npcTemplates = await Promise.all(
-      NPC_CAST.map((def) => this._loadFirstCandidate(def.modelCandidates))
+      cast.map((def) => this._loadFirstCandidate(def.modelCandidates))
     );
 
-    for (let i = 0; i < NPC_CAST.length; i++) {
-      const def = NPC_CAST[i];
+    for (let i = 0; i < cast.length; i++) {
+      const def = cast[i];
       const tpl = npcTemplates[i];
       const inst = this._instantiateCharacter(
         tpl,
@@ -1082,7 +1103,7 @@ export class CharacterSystem {
     const pedTemplates = pedResults.filter(Boolean);
     const fallbackColors = ['#3b5998', '#7d3c68', '#2f6d63', '#6b5b4f', '#444b6e', '#9c4c4c'];
 
-    for (let i = 0; i < PEDESTRIAN_COUNT; i++) {
+    for (let i = 0; i < crowd; i++) {
       const tpl = pedTemplates.length ? pedTemplates[i % pedTemplates.length] : null;
       const height = 1.68 + ((i * 37) % 23) * 0.01;
       const inst = this._instantiateCharacter(
