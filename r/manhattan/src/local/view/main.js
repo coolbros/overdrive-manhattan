@@ -22,6 +22,7 @@ import { angleDiff, clamp, distXZ } from '../util.js';
 import { createVision } from '../vision.js';
 import { createAtmosphere } from './atmosphere.js';
 import { createCast, liveView, LocalCrowd } from './cast.js';
+import { pixelRatio } from './fit.js';
 import { createGlasses, markerOf } from './glasses.js';
 import { createHud } from './hud.js';
 import { createModel } from './minds-client.js';
@@ -45,7 +46,9 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPrefere
 const gl = renderer.getContext();
 const info = gl.getExtension('WEBGL_debug_renderer_info');
 const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-renderer.setPixelRatio(/intel|uhd|iris|swiftshader/i.test(gpu) ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+const modest = /intel|uhd|iris|swiftshader/i.test(gpu);
+const sharpness = (quality = 0) => pixelRatio(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, { modest, quality });
+renderer.setPixelRatio(sharpness());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
@@ -452,6 +455,9 @@ function bindInput() {
   window.addEventListener('resize', resize);
 }
 function resize() {
+  hud?.fit();
+  renderer.setPixelRatio(sharpness(quality));
+  composer.setPixelRatio(renderer.getPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
   bloom.setSize(window.innerWidth >> 1, window.innerHeight >> 1);
@@ -794,12 +800,8 @@ function adapt(dt) {
   if (slowFor < 4 || quality >= 4) return;
   slowFor = 0;
   quality++;
-  if (quality === 1) renderer.setPixelRatio(Math.min(1, renderer.getPixelRatio()));
-  if (quality === 4) {
-    renderer.setPixelRatio(0.75);
-    renderer.shadowMap.enabled = false;
-  }
-  resize();
+  if (quality === 4) renderer.shadowMap.enabled = false;
+  resize(); // sharpness follows quality
 }
 
 function diagnostics() {

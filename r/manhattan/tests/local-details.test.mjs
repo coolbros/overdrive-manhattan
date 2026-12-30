@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { newBot } from './local-bot.mjs';
+import { displayScale, pixelRatio } from '../src/local/view/fit.js';
 import { chooseMoments, howLongBefore } from '../src/local/moments.js';
 import { createModel, safe } from '../src/local/view/minds-client.js';
 import { missions } from '../src/local/missions/index.js';
@@ -131,4 +132,21 @@ test('Five Stars: getting all four out does not decide what happens to Dez', () 
   const home = fourOutWithDezInACell();
   assert.ok(home.until(() => home.out.some((o) => o.type === 'done' || o.type === 'finished' || o.type === 'end') || home.sim.s.flags.dezGone, 160));
   assert.equal(home.sim.s.flags.dezGone, true);
+});
+
+test('the display shrinks for a small or zoomed window and is left alone in a normal one', () => {
+  for (const [w, h] of [[1280, 720], [1440, 850], [1920, 1080], [1000, 660]]) assert.equal(displayScale(w, h), 1, `${w}x${h}`);
+  const k = displayScale(750, 400);
+  assert.ok(k < 1 && 400 / k >= 659 && 750 / k >= 999, 'a 750x400 window still gives the display the room it needs');
+  assert.equal(displayScale(265, 287), 0.5, 'it stops shrinking while the words can still be read');
+});
+
+test('a zoomed window is drawn sharply and never costs more than the size that was timed', () => {
+  assert.equal(pixelRatio(1280, 720, 2, { modest: true }), 1);
+  assert.equal(pixelRatio(1920, 1080, 2, { modest: true }), 1);
+  assert.equal(pixelRatio(1280, 720, 2), 1.5);
+  const r = pixelRatio(750, 400, 3.84, { modest: true });
+  assert.ok(r > 1.7 && Math.abs(750 * r * 400 * r - 1280 * 720) < 1);
+  assert.equal(pixelRatio(300, 200, 1, { modest: true }), 1, 'no finer than the screen itself');
+  assert.ok(pixelRatio(750, 400, 3.84, { modest: true, quality: 4 }) < r, 'and it still drops when the machine is struggling');
 });

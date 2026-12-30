@@ -1,5 +1,6 @@
 // Everything drawn over the city. All text goes in as text, never as markup.
 
+import { displayScale } from './fit.js';
 import { COVERS, HOODS, PLACES } from '../places.js';
 import { DAYS, formatClock } from '../util.js';
 import { JOBS, missions } from '../missions/index.js';
@@ -467,8 +468,8 @@ export function createHud(root, { settings, on }) {
       let words = false;
       [...el.children].forEach((c, k) => { if (c.textContent !== l.html[k]) { c.textContent = l.html[k]; words = true; } });
       if (words || !el.wide) el.wide = el.offsetWidth;
-      const x = Math.max(el.wide / 2 + 6, Math.min(window.innerWidth - el.wide / 2 - 6, l.x));
-      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(l.y, 50))}px) translate(-50%, -100%)`;
+      const x = Math.max(el.wide / 2 + 6, Math.min(window.innerWidth / scale - el.wide / 2 - 6, l.x / scale));
+      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(l.y / scale, 50))}px) translate(-50%, -100%)`;
     });
   }
   function mirrorRect(show, big) {
@@ -477,12 +478,20 @@ export function createHud(root, { settings, on }) {
     $.mirror.classList.toggle('big', big);
     return $.mirror.firstChild.getBoundingClientRect();
   }
+  // Shrink the whole display together when the window is too small for it, or the page is zoomed.
+  let scale = 1;
+  function fit() {
+    scale = displayScale(window.innerWidth, window.innerHeight);
+    root.style.setProperty('--fit', scale);
+    root.classList.toggle('fitted', scale < 1);
+  }
+  fit();
   function applySettings() {
     document.body.classList.toggle('contrast', settings.contrast);
     document.body.classList.toggle('grain', settings.grain);
   }
   applySettings();
 
-  return { $, caption, stepCaptions, clearCaptions, prompts, instruments, eyes, watched, map, talk, restart, missionComplete, debrief, notebook, board, pause, title, loading, closeCard, closePanel, splitBoard, flash, labels, mirrorRect, applySettings, card, button, openPanel };
+  return { $, caption, stepCaptions, clearCaptions, prompts, instruments, eyes, watched, map, talk, restart, missionComplete, debrief, notebook, board, pause, title, loading, closeCard, closePanel, splitBoard, flash, labels, mirrorRect, fit, applySettings, card, button, openPanel };
 }
 const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
