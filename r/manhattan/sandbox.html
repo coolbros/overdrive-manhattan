@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OVERDRIVE — Manhattan (original)</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.js",
+    "three/addons/": "./vendor/three/examples/jsm/"
+  }
+}
+</script>
+<link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body class="loading-mode">
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay">
+    <div class="load-card">
+      <div class="eyebrow">NEW YORK CITY · REAL OPEN DATA · THREE.JS</div>
+      <h1>OVER<span>DRIVE</span> <small>MANHATTAN</small></h1>
+      <div class="load-bar"><div id="load-fill"></div></div>
+      <div id="load-status">Initializing Manhattan engine…</div>
+    </div>
+  </div>
+
+  <!-- Title Overlay -->
+  <div id="title-overlay" hidden>
+    <div class="title-card">
+      <div class="eyebrow">FREE CITY · MANHATTAN · REAL OPEN DATA + LIVE DQN + QWEN 4B</div>
+      <h1>OVER<span>DRIVE</span></h1>
+      <p>Explore a bright, sunny Manhattan filled with real grocery stores, bodegas, coffee shops, offices, banks & subways. Every citizen runs a live Deep-Q-Network brain alongside local Qwen 3.5 4B personalities — just like Free Guy.</p>
+      <button id="btn-play" class="cta">Enter Free City</button>
+      <div class="controls-grid">
+        <span><kbd>WASD</kbd> Drive / Walk</span>
+        <span><kbd>Click</kbd>/<kbd>F</kbd> Shoot Blaster</span>
+        <span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Blaster / Shockwave / Cash</span>
+        <span><kbd>J</kbd> Next Mission · <kbd>H</kbd> Horn</span>
+        <span><kbd>E</kbd> Car · <kbd>B</kbd> Venues / Vault</span>
+        <span><kbd>G</kbd> Shades · <kbd>M</kbd> Places &amp; DQN</span>
+        <span><kbd>T</kbd> Talk NPC · <kbd>C</kbd> Cycle Car</span>
+        <span><kbd>N</kbd> Time · <kbd>L</kbd> Signs · <kbd>U</kbd> Audio</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud">
+    <div class="hud-tl">
+      <div class="glass mission-card">
+        <div class="kicker" id="hud-borough">MIDTOWN · MANHATTAN</div>
+        <div class="title" id="hud-landmark">Times Square</div>
+        <div class="sub" id="hud-coords">40.7580° N, 73.9855° W</div>
+      </div>
+      <div class="glass active-mission-card" id="mission-hud">
+        <div class="m-top">
+          <span class="m-kicker">MISSION · [J] NEXT</span>
+          <span class="m-reward" id="m-reward">+$400</span>
+        </div>
+        <div class="m-title" id="m-title">Antwan Drone Sweep</div>
+        <div class="m-obj" id="m-obj">Blast 3 Rogue Drones (0/3)</div>
+        <div class="m-meta">
+          <span id="m-time">NO LIMIT</span>
+          <span id="m-drones">DRONES: 8</span>
+        </div>
+      </div>
+      <div id="chatter-box"></div>
+    </div>
+
+    <div class="hud-tr">
+      <div class="glass status-bar">
+        <span class="stars" id="hud-stars">☆☆☆</span>
+        <span class="badge cash" id="hud-cash">$1,250</span>
+        <span class="badge model" id="hud-ai">Checking Qwen…</span>
+      </div>
+      <div class="btn-row">
+        <button class="chip" id="btn-tp-ts">Times Sq</button>
+        <button class="chip" id="btn-tp-wtc">Wall St</button>
+        <button class="chip" id="btn-tp-cp">Central Pk</button>
+        <button class="chip" id="btn-tp-bb">Brooklyn Br</button>
+        <button class="chip" id="btn-tp-hud">Hudson R.</button>
+        <button class="chip" id="btn-time">Day</button>
+        <button class="chip" id="btn-signs">Signs [L]</button>
+        <button class="chip" id="btn-shades">Shades [G]</button>
+        <button class="chip" id="btn-places">Places [M]</button>
+        <button class="chip" id="btn-audio">Audio [U]</button>
+        <button class="chip" id="btn-mission">Mission [J]</button>
+        <button class="chip" id="btn-car">Car [C]</button>
+        <button class="chip" id="btn-cam">Cam [V]</button>
+      </div>
+      <!-- Free Guy Glasses Citizen Inspector (Live DQN) -->
+      <div class="glass dqn-card" id="dqn-card">
+        <div class="dqn-head">
+          <span class="dqn-pill" id="dqn-eco">DQN · Loading…</span>
+          <span class="dqn-day" id="dqn-day">DAY 1</span>
+        </div>
+        <div class="dqn-who">
+          <div>
+            <div class="dqn-name" id="dqn-name">Scanning neighborhood…</div>
+            <div class="dqn-job" id="dqn-job">Walk near any citizen</div>
+          </div>
+          <span class="dqn-action" id="dqn-action">IDLE</span>
+        </div>
+        <div class="dqn-dest" id="dqn-dest"></div>
+        <div class="dqn-bars">
+          <div class="d-row"><label>CASH</label><div class="d-track"><div id="d-money" class="d-fill money"></div></div><span id="dv-money">$0</span></div>
+          <div class="d-row"><label>FOOD</label><div class="d-track"><div id="d-food" class="d-fill food"></div></div><span id="dv-food">0</span></div>
+          <div class="d-row"><label>NRG</label><div class="d-track"><div id="d-energy" class="d-fill energy"></div></div><span id="dv-energy">0%</span></div>
+          <div class="d-row"><label>HP</label><div class="d-track"><div id="d-health" class="d-fill health"></div></div><span id="dv-health">0</span></div>
+        </div>
+        <div class="q-grid" id="dqn-qgrid">
+          <div class="q-col" data-act="rest"><span>RST</span><div class="q-bar"><div id="q-rest"></div></div></div>
+          <div class="q-col" data-act="work"><span>WRK</span><div class="q-bar"><div id="q-work"></div></div></div>
+          <div class="q-col" data-act="buy_food"><span>EAT</span><div class="q-bar"><div id="q-buy_food"></div></div></div>
+          <div class="q-col" data-act="ally"><span>ALY</span><div class="q-bar"><div id="q-ally"></div></div></div>
+        </div>
+        <div class="dqn-foot">
+          <span id="dqn-allies">Allies: —</span>
+          <div class="dqn-btns">
+            <button class="mini-chip" id="btn-tip" title="Give $10 (Live DQN reward)">+$10</button>
+            <button class="mini-chip" id="btn-feed" title="Buy food for citizen">Feed</button>
+            <button class="mini-chip" id="btn-ally" title="Become allies">Ally</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-bl">
+      <div class="minimap-wrap">
+        <canvas id="minimap" width="186" height="186"></canvas>
+        <div id="minimap-label">MANHATTAN</div>
+      </div>
+    </div>
+
+    <div class="hud-bc">
+      <div id="combo-badge" hidden>COMBO x2</div>
+      <div id="toast"></div>
+      <div id="prompt" hidden></div>
+      <div class="weapon-bar" id="weapon-bar">
+        <button class="w-chip active" data-w="0"><kbd>1</kbd> BLASTER</button>
+        <button class="w-chip" data-w="1"><kbd>2</kbd> SHOCKWAVE</button>
+        <button class="w-chip" data-w="2"><kbd>3</kbd> CASH RAY</button>
+        <span class="w-hint">Click / <kbd>F</kbd> Fire</span>
+      </div>
+    </div>
+
+    <div class="hud-br">
+      <div class="glass speed-card">
+        <div class="speed-row">
+          <span id="hud-speed">0</span>
+          <small id="hud-unit">KM/H</small>
+          <span class="car-tag" id="hud-car">FERRARI 458</span>
+        </div>
+        <div class="meter"><label>NITRO</label><div class="track"><div id="bar-nitro"></div></div></div>
+        <div class="vitals-strip" id="hud-vitals">
+          <span id="v-lvl">LV 1</span>
+          <span id="v-food">F 8/12</span>
+          <span id="v-nrg">E 92%</span>
+          <span id="v-hp">HP 10</span>
+        </div>
+        <div class="meter"><label>FPS</label><span id="hud-fps">—</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Free Guy Cyan Glasses Overlay -->
+  <div id="glasses-overlay" hidden></div>
+
+  <!-- Centered Aim Reticle & Hitmarker -->
+  <div id="reticle" hidden>
+    <span class="ret-dot"></span>
+    <span id="hitmarker"></span>
+  </div>
+
+  <!-- Places Directory & Live DQN Economy Modal [M] -->
+  <div id="places-modal" hidden>
+    <div class="glass places-card">
+      <div class="chat-head">
+        <div>
+          <strong>Manhattan Directory &amp; Live DQN Economy</strong>
+          <span class="mood-tag" id="places-sub">661 real NYC venues · Free City</span>
+        </div>
+        <button class="chip" id="btn-places-close">Close [Esc]</button>
+      </div>
+      <div class="econ-panel">
+        <canvas id="econ-chart" width="490" height="86"></canvas>
+        <div class="econ-legend" id="econ-legend">Loading economy history…</div>
+      </div>
+      <div class="cat-row" id="cat-row">
+        <button class="chip active" data-cat="all">All</button>
+        <button class="chip" data-cat="grocery">Grocery</button>
+        <button class="chip" data-cat="bodega">Bodega</button>
+        <button class="chip" data-cat="cafe">Coffee</button>
+        <button class="chip" data-cat="pizza">Pizza</button>
+        <button class="chip" data-cat="diner">Diner</button>
+        <button class="chip" data-cat="office">Office</button>
+        <button class="chip" data-cat="bank">Bank</button>
+        <button class="chip" data-cat="pharmacy">Pharmacy</button>
+        <button class="chip" data-cat="subway">Subway</button>
+        <button class="chip" data-cat="park">Park</button>
+      </div>
+      <div id="places-list"></div>
+    </div>
+  </div>
+
+  <!-- Live NPC Chat Modal (Qwen 4B) -->
+  <div id="chat-modal" hidden>
+    <div class="glass chat-card">
+      <div class="chat-head">
+        <div>
+          <strong id="chat-name">Juno</strong>
+          <span id="chat-mood" class="mood-tag">confident</span>
+        </div>
+        <button class="chip" id="btn-chat-close">Close [Esc]</button>
+      </div>
+      <div id="chat-thought" class="chat-thought"></div>
+      <div id="chat-log"></div>
+      <form id="chat-form">
+        <input id="chat-input" type="text" placeholder="Say anything to them…" autocomplete="off" />
+        <button type="submit" class="cta small">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="npc-labels"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

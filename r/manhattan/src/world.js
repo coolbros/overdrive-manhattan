@@ -20,6 +20,45 @@ const LANDMARK_BATCH_SIZE = 4;
 const INITIAL_PRIORITY_CHUNKS = 44;
 
 const TIME_PRESETS = {
+  // Local Traffic: twenty past eight in summer. Deep blue above, gold in the windows, wet streets.
+  evening: {
+    base: 'dusk',
+    zenith: 0x0b1f5c,
+    mid: 0x24479a,
+    horizon: 0x6d86cf,
+    sunGlow: 0x9db0ee,
+    ground: 0x1a2138,
+    cloudTint: 0x5a72c4,
+    stars: 0.42,
+    cityGlow: 0.62,
+    sunDir: new THREE.Vector3(-0.72, 0.3, 0.62).normalize(),
+    sunColor: 0x7f9cff,
+    sunIntensity: 0.95,
+    hemiSky: 0x5876d6,
+    hemiGround: 0x6b5a52,
+    hemiIntensity: 2.1,
+    fillColor: 0xffb070,
+    fillIntensity: 0.4,
+    fogColor: 0x2b417c,
+    fogDensity: 0.00105,
+    waterSun: 0xffc88a,
+    waterColor: 0x0d2850,
+    waterDistortion: 2.0,
+    wallEmissive: 1.5,
+    wallEmissiveColor: 0xfff0d8,
+    landmarkNeon: 0.95,
+    landmarkWindow: 0.62,
+    lampBulb: 2.3,
+    lampHalo: 0.13,
+    signboardEmissive: 0.82,
+    roadColor: 0x3b4152,
+    landColor: 0xc4cbe6,
+    parkColor: 0x33604f,
+    roofColor: 0x232b44,
+    roadRoughness: 0.34,
+    roadMetalness: 0.32,
+    exposure: 1.12,
+  },
   dusk: {
     zenith: 0x1b2d5e,
     mid: 0x48588c,
@@ -2090,6 +2129,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
   function setTimeOfDay(mode = 'day') {
     const key = TIME_PRESETS[mode] ? mode : 'day';
     const preset = TIME_PRESETS[key];
+    const look = preset.base || key;
     currentTimeOfDay = key;
 
     // Sky uniforms
@@ -2143,6 +2183,7 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     // Skyscraper windows, wet roads, landmark neon & streetlights
     for (const mat of allWallMats) {
       mat.emissiveIntensity = preset.wallEmissive;
+      mat.emissive.setHex(preset.wallEmissiveColor ?? 0xffffff);
     }
     for (const entry of landmarkNeonMats) {
       entry.mat.emissiveIntensity = preset.landmarkNeon * entry.factor;
@@ -2162,20 +2203,20 @@ export async function buildManhattanWorld(scene, renderer, gltfLoader, onProgres
     roofMaterial.color.setHex(preset.roofColor || 0x32394a);
     bulbMat.emissiveIntensity = preset.lampBulb;
     if (crosswalkMat) {
-      crosswalkMat.color.setHex(key === 'night' ? 0x9aa2b0 : key === 'dusk' ? 0xc8ced8 : 0xf4f7fb);
+      crosswalkMat.color.setHex(look === 'night' ? 0x9aa2b0 : look === 'dusk' ? 0xc8ced8 : 0xf4f7fb);
     }
     if (umbrellaCanopyMat) {
-      umbrellaCanopyMat.color.setHex(key === 'night' ? 0x8c93a2 : key === 'dusk' ? 0xd0d4dc : 0xffffff);
+      umbrellaCanopyMat.color.setHex(look === 'night' ? 0x8c93a2 : look === 'dusk' ? 0xd0d4dc : 0xffffff);
     }
     if (venueAwningMat) {
-      venueAwningMat.color.setHex(key === 'night' ? 0x8c93a2 : key === 'dusk' ? 0xd0d4dc : 0xffffff);
+      venueAwningMat.color.setHex(look === 'night' ? 0x8c93a2 : look === 'dusk' ? 0xd0d4dc : 0xffffff);
     }
     if (totemSignMat) {
-      totemSignMat.color.setHex(key === 'night' ? 0xa4abbc : key === 'dusk' ? 0xd8dce4 : 0xffffff);
+      totemSignMat.color.setHex(look === 'night' ? 0xa4abbc : look === 'dusk' ? 0xd8dce4 : 0xffffff);
     }
     if (lampHaloMesh && lampHaloMat) {
       lampHaloMesh.visible = key !== 'day';
-      lampHaloMat.opacity = key === 'night' ? 0.11 : key === 'dusk' ? 0.065 : 0.0;
+      lampHaloMat.opacity = preset.lampHalo ?? (key === 'night' ? 0.11 : key === 'dusk' ? 0.065 : 0.0);
     }
 
     lastSnapX = Infinity;
